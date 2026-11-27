@@ -76,14 +76,17 @@
       background: #000;
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px;
+      padding: 16px;
       display: flex;
       justify-content: center;
-      overflow-x: auto;
+      align-items: center;
+      min-height: 420px;
+      overflow: hidden;
     }
     canvas#oled {
-      width: 512px;
-      height: 128px;
+      width: 384px;
+      height: 96px;
+      transform: rotate(90deg);
       image-rendering: pixelated;
       cursor: crosshair;
       border: 1px solid #30363d;
@@ -149,7 +152,7 @@
         <label>Threshold <input id="threshold" type="range" min="0" max="255" value="128" /></label>
         <label><input type="checkbox" id="ditherImg" checked /> Dither (Grayscale)</label>
         <label><input type="checkbox" id="invertImg" /> Invert</label>
-        <label><input type="checkbox" id="rotate90" /> Rotate 90°</label>
+        <label><input type="checkbox" id="rotate90" checked /> Rotate 90° (vertical)</label>
         <button id="stopAnimBtn" disabled>Stop Animation</button>
       </div>
     </div>
@@ -484,7 +487,10 @@
 
     function canvasPos(e) {
       const r = canvas.getBoundingClientRect();
-      return [Math.floor((e.clientX - r.left) * 128 / r.width), Math.floor((e.clientY - r.top) * 32 / r.height)];
+      // Canvas is rotated 90deg CW: visual top->bottom is x (0..127), right->left is y (0..31)
+      const x = Math.floor((e.clientY - r.top) * 128 / r.height);
+      const y = Math.floor((r.right - e.clientX) * 32 / r.width);
+      return [Math.max(0, Math.min(127, x)), Math.max(0, Math.min(31, y))];
     }
     canvas.onpointerdown = (e) => {
       stopAnim(); setActiveViz(''); drawing = true;
