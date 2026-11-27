@@ -256,8 +256,62 @@
     };
 
     sendBtn.onclick = sendCanvasToOled;
-    vizReseed.onclick = async () => { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 2]); };
-    document.getElementById('vizGol').onclick = async () => { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 0]); };
+    // 04: 1x1 Game of Life (live mirrored on canvas + OLED, shows current seed)
+    let golGrid = new Uint32Array(128), golSeed = 0, golGen = 0, golPhase = 'in', golStep = 0;
+    function golSeedNew() {
+      golSeed = (Math.random() * 0xFFFFFFFF) >>> 0;
+      let rng = golSeed || 0xACE1BEEF;
+      const rand = () => { rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5; return rng >>> 0; };
+      golGrid.fill(0);
+      golGen = 0; golPhase = 'in'; golStep = 0;
+      statusText.textContent = (device && device.opened ? `Connected: ${device.productName || 'TIDBIT'} · ` : '') +
+        `GoL Seed: 0x${golSeed.toString(16).toUpperCase().padStart(8, '0')}`;
+      golGrid._rand = rand;
+    }
+    function startGolMirror() {
+      setActiveViz('vizGol');
+      golSeedNew();
+      startLoop(() => {
+        const rand = golGrid._rand;
+        if (golPhase === 'in') {
+          golStep++;
+          for (let x = 0; x < 128; x++) golGrid[x] |= (rand() & rand() & rand() & rand() & rand());
+          if (golStep >= 12) golPhase = 'run';
+        } else if (golPhase === 'out') {
+          golStep++;
+          for (let x = 0; x < 128; x++) golGrid[x] &= (rand() | rand());
+          if (golStep >= 16) golSeedNew();
+        } else {
+          let left = 0, alive = 0;
+          for (let x = 0; x < 128; x++) {
+            const c = golGrid[x], r = x < 127 ? golGrid[x + 1] : 0;
+            const n0 = left << 1, n1 = left, n2 = left >>> 1, n3 = c << 1, n4 = c >>> 1, n5 = r << 1, n6 = r, n7 = r >>> 1;
+            const s0 = n0 ^ n1, c0 = n0 & n1;
+            const t1 = n2 ^ n3, s1 = t1 ^ n4, c1 = (n2 & n3) | (t1 & n4);
+            const t2 = n5 ^ n6, s2 = t2 ^ n7, c2 = (n5 & n6) | (t2 & n7);
+            const ta = s0 ^ s1, b0 = ta ^ s2, ca = (s0 & s1) | (ta & s2);
+            const tb = c0 ^ c1, sb = tb ^ c2, cb = (c0 & c1) | (tb & c2);
+            const b1 = sb ^ ca, b2 = cb | (sb & ca);
+            const nxt = (~b2) & b1 & (b0 | c);
+            left = c; golGrid[x] = nxt; alive |= nxt;
+          }
+          golGen++;
+          if (alive === 0 || golGen >= 180) { golPhase = 'out'; golStep = 0; }
+        }
+        const img = ctx.createImageData(128, 32);
+        for (let x = 0; x < 128; x++) {
+          const col = golGrid[x];
+          for (let y = 0; y < 32; y++) {
+            const v = ((col >>> y) & 1) ? 255 : 0;
+            const i = (y * 128 + x) * 4;
+            img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+      }, 100);
+    }
+    vizReseed.onclick = startGolMirror;
+    document.getElementById('vizGol').onclick = startGolMirror;
 
     function startLoop(fn, ms) {
       stopAnim();
