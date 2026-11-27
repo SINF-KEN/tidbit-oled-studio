@@ -194,7 +194,7 @@
     ctx.fillRect(0, 0, 128, 32);
 
     let device = null, drawing = false, drawColor = '#fff';
-    let animTimer = null, lastImage = null, sending = false;
+    let animTimer = null, lastImage = null, sending = false, loopGen = 0;
 
     const statsCanvas = document.getElementById('statsGraph');
     const sctx = statsCanvas.getContext('2d');
@@ -326,8 +326,17 @@
     }
 
     function stopAnim() {
+      loopGen++;
       if (animTimer) { clearTimeout(animTimer); animTimer = null; }
       stopAnimBtn.disabled = true;
+    }
+    async function switchToOnBoard(cmdBytes) {
+      stopAnim();
+      while (sending) await new Promise(r => setTimeout(r, 10));
+      if (device && device.opened) {
+        await sendPacket(cmdBytes);
+        await sendPacket([CMD_TELEMETRY]);
+      }
     }
     stopAnimBtn.onclick = () => { stopAnim(); setActiveViz(''); };
 
@@ -383,10 +392,8 @@
 
     document.getElementById('chessLayout').onchange = async (e) => {
       if (device && device.opened) {
-        stopAnim();
         setActiveViz('vizChess');
-        await sendPacket([CMD_OLED_MODE, 3, Number(e.target.value)]);
-        await sendPacket([CMD_TELEMETRY]);
+        await switchToOnBoard([CMD_OLED_MODE, 3, Number(e.target.value)]);
       }
     };
 
@@ -451,11 +458,11 @@
       }, 100);
     }
     vizReseed.onclick = async () => {
-      if (device && device.opened) { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 2]); await sendPacket([CMD_TELEMETRY]); }
+      if (device && device.opened) { setActiveViz('vizGol'); await switchToOnBoard([CMD_OLED_MODE, 2]); }
       else startGolMirror();
     };
     document.getElementById('vizGol').onclick = async () => {
-      if (device && device.opened) { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 0]); await sendPacket([CMD_TELEMETRY]); }
+      if (device && device.opened) { setActiveViz('vizGol'); await switchToOnBoard([CMD_OLED_MODE, 0]); }
       else startGolMirror();
     };
 
@@ -463,10 +470,8 @@
     document.getElementById('vizChess').onclick = async () => {
       setActiveViz('vizChess');
       if (device && device.opened) {
-        stopAnim();
         const layout = Number(document.getElementById('chessLayout').value) || 1;
-        await sendPacket([CMD_OLED_MODE, 3, layout]);
-        await sendPacket([CMD_TELEMETRY]);
+        await switchToOnBoard([CMD_OLED_MODE, 3, layout]);
         return;
       }
       // 1-bit 8x8 piece sprites (drawn scaled 2x -> 16x16 for last-moved piece showcase!)
@@ -787,10 +792,13 @@
 
     function startLoop(fn, ms) {
       stopAnim();
+      const myGen = loopGen;
       stopAnimBtn.disabled = false;
       const tick = async () => {
+        if (myGen !== loopGen) return;
         fn();
         await sendCanvasToOled();
+        if (myGen !== loopGen) return;
         animTimer = setTimeout(tick, ms);
       };
       tick();
@@ -798,16 +806,16 @@
 
     // On-board modes 4 (Breakout AI), 5 (Langton's Ant), 6 (3D Starfield)
     document.getElementById('vizBreakout').onclick = async () => {
-      stopAnim(); setActiveViz('vizBreakout');
-      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 4]);
+      setActiveViz('vizBreakout');
+      await switchToOnBoard([CMD_OLED_MODE, 4]);
     };
     document.getElementById('vizAnt').onclick = async () => {
-      stopAnim(); setActiveViz('vizAnt');
-      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 5]);
+      setActiveViz('vizAnt');
+      await switchToOnBoard([CMD_OLED_MODE, 5]);
     };
     document.getElementById('vizStars').onclick = async () => {
-      stopAnim(); setActiveViz('vizStars');
-      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 6]);
+      setActiveViz('vizStars');
+      await switchToOnBoard([CMD_OLED_MODE, 6]);
     };
 
     // Helper for vertical 32x128 drawing in WebHID visualizers

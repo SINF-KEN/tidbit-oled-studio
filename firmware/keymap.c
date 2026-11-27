@@ -831,11 +831,13 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
             return true;
         }
         case CMD_OLED_MODE: {
+            oled_clear();
+            anim_timer = timer_read();
             if (data[1] == 0) {
-                if (oled_mode != MODE_GOL) { oled_mode = MODE_GOL; gol_start_fade_in(); }
+                oled_mode = MODE_GOL;
+                gol_start_fade_in();
             } else if (data[1] == 1) {
                 oled_mode = MODE_CUSTOM;
-                oled_clear();
             } else if (data[1] == 2) {
                 oled_mode = MODE_GOL;
                 gol_start_fade_in();
