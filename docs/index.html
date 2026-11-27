@@ -175,7 +175,7 @@
 
   <script>
     const VID = 0x6E61, PID = 0x6064, USAGE_PAGE = 0xFF60, USAGE = 0x61;
-    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_OLED_BRIGHT = 0xF3;
+    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_OLED_BRIGHT = 0xF3, CMD_TELEMETRY = 0xF4;
 
     const canvas = document.getElementById('oled');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -320,6 +320,16 @@
     }
     stopAnimBtn.onclick = () => { stopAnim(); setActiveViz(''); };
 
+    let telemetryTimer = null;
+    function startTelemetry() {
+      if (telemetryTimer) clearInterval(telemetryTimer);
+      telemetryTimer = setInterval(async () => {
+        if (device && device.opened && !animTimer) {
+          await sendPacket([CMD_TELEMETRY]);
+        }
+      }, 900);
+    }
+
     connectBtn.onclick = async () => {
       try {
         const devices = await navigator.hid.requestDevice({
@@ -328,9 +338,44 @@
         if (!devices.length) return;
         device = devices[0];
         if (!device.opened) await device.open();
+        device.oninputreport = (e) => {
+          const d = new Uint8Array(e.data.buffer);
+          if (d[0] !== CMD_TELEMETRY) return;
+          const mode = d[1], layout = d[2];
+          if (mode === 3) {
+            const w = d[3], b = d[4], dr = d[5];
+            let ev = (d[6] << 8) | d[7];
+            if (ev >= 32768) ev -= 65536;
+            const ply = d[8];
+            const sec = (d[9] << 8) | d[10];
+            const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+            const ss = String(sec % 60).padStart(2, '0');
+            document.getElementById('chessLayout').value = String(layout || 1);
+            setActiveViz('vizChess');
+            pushStat(Math.max(-1000, Math.min(1000, ev)), 'On-Board Chess Eval (+White / -Black)', -1000, 1000,
+              `ON-BOARD · W:${w} B:${b} D:${dr} · Ply:${ply} · Eval:${ev>0?'+':''}${(ev/100).toFixed(1)} · Time:${mm}:${ss}`, 0);
+          } else if (mode === 0) {
+            const gen = (d[3] << 8) | d[4];
+            const pop = (d[5] << 8) | d[6];
+            setActiveViz('vizGol');
+            pushStat(pop, 'On-Board GoL Population (alive cells / 4096)', 0, 2000,
+              `ON-BOARD · Gen ${gen} · Alive: ${pop} (${(pop*100/4096).toFixed(1)}%)`);
+          }
+        };
         setConnected(true, `Connected: ${device.productName || 'TIDBIT'}`);
+        startTelemetry();
+        await sendPacket([CMD_TELEMETRY]);
       } catch (e) {
         setConnected(false, `Error: ${e.message}`);
+      }
+    };
+
+    document.getElementById('chessLayout').onchange = async (e) => {
+      if (device && device.opened) {
+        stopAnim();
+        setActiveViz('vizChess');
+        await sendPacket([CMD_OLED_MODE, 3, Number(e.target.value)]);
+        await sendPacket([CMD_TELEMETRY]);
       }
     };
 
@@ -394,12 +439,25 @@
           `Gen ${golGen} · Alive: ${popCount} (${(popCount*100/4096).toFixed(1)}%) · Frames: ${totalFramesSent}`);
       }, 100);
     }
-    vizReseed.onclick = startGolMirror;
-    document.getElementById('vizGol').onclick = startGolMirror;
+    vizReseed.onclick = async () => {
+      if (device && device.opened) { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 2]); await sendPacket([CMD_TELEMETRY]); }
+      else startGolMirror();
+    };
+    document.getElementById('vizGol').onclick = async () => {
+      if (device && device.opened) { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 0]); await sendPacket([CMD_TELEMETRY]); }
+      else startGolMirror();
+    };
 
-    // ♟ Chess AI vs AI (vertical 32x128 layout: Black score top, 8x8 board center, White score + 1-bit piece sprite bottom)
-    document.getElementById('vizChess').onclick = () => {
+    // ♟ Chess AI vs AI (runs ON-BOARD when connected so it keeps playing even after disconnecting!)
+    document.getElementById('vizChess').onclick = async () => {
       setActiveViz('vizChess');
+      if (device && device.opened) {
+        stopAnim();
+        const layout = Number(document.getElementById('chessLayout').value) || 1;
+        await sendPacket([CMD_OLED_MODE, 3, layout]);
+        await sendPacket([CMD_TELEMETRY]);
+        return;
+      }
       // 1-bit 8x8 piece sprites (drawn scaled 2x -> 16x16 for last-moved piece showcase!)
       const PIECE_ART = {
         P: ['00011000','00111100','00011000','00111100','00111100','01111110','01111110','00000000'],
