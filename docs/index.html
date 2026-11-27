@@ -12,7 +12,6 @@
       --text: #e6edf3;
       --muted: #8b949e;
       --accent: #58a6ff;
-      --danger: #f85149;
       --ok: #3fb950;
     }
     * { box-sizing: border-box; }
@@ -27,7 +26,7 @@
     }
     .app {
       width: 100%;
-      max-width: 780px;
+      max-width: 800px;
       display: flex;
       flex-direction: column;
       gap: 16px;
@@ -40,6 +39,7 @@
       flex-wrap: wrap;
     }
     h1 { margin: 0; font-size: 20px; }
+    h2 { margin: 0 0 4px 0; font-size: 14px; color: var(--muted); font-weight: 600; }
     .status {
       font-size: 13px;
       color: var(--muted);
@@ -47,12 +47,7 @@
       align-items: center;
       gap: 8px;
     }
-    .dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--muted);
-    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
     .dot.ok { background: var(--ok); }
     .card {
       background: var(--panel);
@@ -63,12 +58,7 @@
       flex-direction: column;
       gap: 12px;
     }
-    .row {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     button {
       background: #21262d;
       color: var(--text);
@@ -80,7 +70,7 @@
     }
     button:hover { border-color: var(--accent); }
     button.primary { background: var(--accent); color: #0b0d12; border-color: var(--accent); font-weight: 600; }
-    button.danger { border-color: var(--danger); color: var(--danger); }
+    button.active { border-color: var(--ok); color: var(--ok); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .canvas-wrap {
       background: #000;
@@ -109,7 +99,6 @@
     }
     .dropzone.drag { border-color: var(--accent); color: var(--text); }
     label { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
-    input[type="range"] { vertical-align: middle; }
   </style>
 </head>
 <body>
@@ -117,11 +106,10 @@
     <header>
       <div>
         <h1>TIDBIT OLED Studio</h1>
-        <div class="status"><span id="dot" class="dot"></span><span id="statusText">Not connected</span></div>
+        <div class="status"><span id="dot" class="dot"></span><span id="statusText">Not connected — click Connect TIDBIT (no DFU needed)</span></div>
       </div>
       <div class="row">
         <button id="connectBtn" class="primary">Connect TIDBIT</button>
-        <button id="dfuBtn" class="danger" disabled>Reboot to DFU</button>
       </div>
     </header>
 
@@ -130,9 +118,7 @@
         <canvas id="oled" width="128" height="32"></canvas>
       </div>
       <div class="row">
-        <button id="sendBtn" class="primary" disabled>Send Frame to OLED</button>
-        <button id="golBtn" disabled>Resume Game of Life</button>
-        <button id="reseedBtn" disabled>New GoL Seed</button>
+        <button id="sendBtn" class="primary" disabled>Send Frame</button>
         <button id="clearBtn">Clear</button>
         <button id="invertBtn">Invert</button>
         <label><input type="checkbox" id="liveDraw" checked /> Live stream while drawing</label>
@@ -140,50 +126,62 @@
     </div>
 
     <div class="card">
+      <h2>Code Golf Benchmark Visualizers (Live on OLED — No Flashing)</h2>
+      <div class="row">
+        <button id="vizGol" class="active">04 · Game of Life (On-Board)</button>
+        <button id="vizReseed" disabled>Reseed GoL</button>
+        <button id="vizQueens">03 · Surviving Queens</button>
+        <button id="vizBulgarian">17 · Bulgarian Solitaire</button>
+        <button id="vizHex7">22 · Hex 7-Segment</button>
+        <button id="vizThue">25 · Thue-Morse Fractal</button>
+        <button id="vizDice">31 · Rolling Dice</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Upload Image or Animated GIF</h2>
       <div id="dropzone" class="dropzone">
-        Drop any <strong>PNG, JPG, or animated GIF</strong> here (or click to browse) to display on the 128×32 OLED
+        Drop any <strong>PNG, JPG, or animated GIF</strong> here (or click to browse)
         <input id="fileInput" type="file" accept="image/*" hidden />
       </div>
       <div class="row">
         <label>Threshold <input id="threshold" type="range" min="0" max="255" value="128" /></label>
-        <label><input type="checkbox" id="invertImg" /> Invert image</label>
-        <label><input type="checkbox" id="rotate90" /> Rotate 90° (vertical)</label>
-        <button id="stopGifBtn" disabled>Stop GIF</button>
+        <label><input type="checkbox" id="invertImg" /> Invert</label>
+        <label><input type="checkbox" id="rotate90" /> Rotate 90°</label>
+        <button id="stopAnimBtn" disabled>Stop Animation</button>
       </div>
     </div>
   </div>
 
   <script>
     const VID = 0x6E61, PID = 0x6064, USAGE_PAGE = 0xFF60, USAGE = 0x61;
-    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_SOFT_DFU = 0xF2;
+    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1;
 
     const canvas = document.getElementById('oled');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, 128, 32);
 
-    let device = null;
-    let drawing = false;
-    let drawColor = '#fff';
-    let gifTimer = null;
-    let lastImage = null;
+    let device = null, drawing = false, drawColor = '#fff';
+    let animTimer = null, lastImage = null, sending = false;
 
     const dot = document.getElementById('dot');
     const statusText = document.getElementById('statusText');
     const connectBtn = document.getElementById('connectBtn');
-    const dfuBtn = document.getElementById('dfuBtn');
     const sendBtn = document.getElementById('sendBtn');
-    const golBtn = document.getElementById('golBtn');
-    const reseedBtn = document.getElementById('reseedBtn');
-    const stopGifBtn = document.getElementById('stopGifBtn');
+    const vizReseed = document.getElementById('vizReseed');
+    const stopAnimBtn = document.getElementById('stopAnimBtn');
+    const vizButtons = ['vizGol','vizQueens','vizBulgarian','vizHex7','vizThue','vizDice'].map(id => document.getElementById(id));
+
+    function setActiveViz(activeId) {
+      vizButtons.forEach(b => b.classList.toggle('active', b.id === activeId));
+    }
 
     function setConnected(ok, msg) {
       dot.classList.toggle('ok', ok);
       statusText.textContent = msg;
-      dfuBtn.disabled = !ok;
       sendBtn.disabled = !ok;
-      golBtn.disabled = !ok;
-      reseedBtn.disabled = !ok;
+      vizReseed.disabled = !ok;
     }
 
     async function sendPacket(bytes) {
@@ -194,33 +192,40 @@
     }
 
     async function sendCanvasToOled() {
-      if (!device || !device.opened) return;
-      const img = ctx.getImageData(0, 0, 128, 32).data;
-      const buf = new Uint8Array(512);
-      for (let page = 0; page < 4; page++) {
-        for (let x = 0; x < 128; x++) {
-          let b = 0;
-          for (let bit = 0; bit < 8; bit++) {
-            const y = page * 8 + bit;
-            const i = (y * 128 + x) * 4;
-            if (img[i] > 127) b |= (1 << bit);
+      if (!device || !device.opened || sending) return;
+      sending = true;
+      try {
+        const img = ctx.getImageData(0, 0, 128, 32).data;
+        const buf = new Uint8Array(512);
+        for (let page = 0; page < 4; page++) {
+          for (let x = 0; x < 128; x++) {
+            let b = 0;
+            for (let bit = 0; bit < 8; bit++) {
+              const i = ((page * 8 + bit) * 128 + x) * 4;
+              if (img[i] > 127) b |= (1 << bit);
+            }
+            buf[page * 128 + x] = b;
           }
-          buf[page * 128 + x] = b;
         }
-      }
-      for (let page = 0; page < 4; page++) {
-        for (let off = 0; off < 128; off += 28) {
-          const len = Math.min(28, 128 - off);
-          const pkt = new Uint8Array(4 + len);
-          pkt[0] = CMD_OLED_CHUNK;
-          pkt[1] = page;
-          pkt[2] = off;
-          pkt[3] = len;
-          pkt.set(buf.subarray(page * 128 + off, page * 128 + off + len), 4);
-          await sendPacket(pkt);
+        for (let page = 0; page < 4; page++) {
+          for (let off = 0; off < 128; off += 28) {
+            const len = Math.min(28, 128 - off);
+            const pkt = new Uint8Array(4 + len);
+            pkt[0] = CMD_OLED_CHUNK; pkt[1] = page; pkt[2] = off; pkt[3] = len;
+            pkt.set(buf.subarray(page * 128 + off, page * 128 + off + len), 4);
+            await sendPacket(pkt);
+          }
         }
+      } finally {
+        sending = false;
       }
     }
+
+    function stopAnim() {
+      if (animTimer) { clearTimeout(animTimer); animTimer = null; }
+      stopAnimBtn.disabled = true;
+    }
+    stopAnimBtn.onclick = () => { stopAnim(); setActiveViz(''); };
 
     connectBtn.onclick = async () => {
       try {
@@ -236,29 +241,174 @@
       }
     };
 
-    dfuBtn.onclick = async () => {
-      if (!confirm('Reboot TIDBIT into DFU bootloader mode?')) return;
-      await sendPacket([CMD_SOFT_DFU, 0xDF, 0x00]);
-      setConnected(false, 'Rebooted into DFU mode');
+    sendBtn.onclick = sendCanvasToOled;
+    vizReseed.onclick = async () => { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 2]); };
+    document.getElementById('vizGol').onclick = async () => { stopAnim(); setActiveViz('vizGol'); await sendPacket([CMD_OLED_MODE, 0]); };
+
+    function startLoop(fn, ms) {
+      stopAnim();
+      stopAnimBtn.disabled = false;
+      const tick = async () => {
+        fn();
+        await sendCanvasToOled();
+        animTimer = setTimeout(tick, ms);
+      };
+      tick();
+    }
+
+    // 03: Surviving Queens (8x8 board + status)
+    document.getElementById('vizQueens').onclick = () => {
+      setActiveViz('vizQueens');
+      startLoop(() => {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        const queens = [];
+        for (let i = 0; i < 6; i++) {
+          const r = Math.floor(Math.random() * 8), c = Math.floor(Math.random() * 8);
+          if (!queens.some(q => q[0] === r && q[1] === c)) queens.push([r, c]);
+        }
+        // Draw 8x8 board (32x32 on left)
+        ctx.strokeStyle = '#fff'; ctx.strokeRect(0.5, 0.5, 31, 31);
+        let safe = 0;
+        queens.forEach(([r, c], idx) => {
+          const attacked = queens.some(([r2, c2], j) =>
+            j !== idx && (r === r2 || c === c2 || Math.abs(r - r2) === Math.abs(c - c2))
+          );
+          ctx.fillStyle = '#fff';
+          if (!attacked) {
+            safe++;
+            ctx.fillRect(c * 4 + 1, r * 4 + 1, 3, 3);
+          } else {
+            ctx.fillRect(c * 4 + 2, r * 4 + 2, 1, 1);
+          }
+        });
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('03 QUEENS', 40, 12);
+        ctx.fillText(`SAFE: ${safe}/${queens.length}`, 40, 26);
+      }, 900);
     };
 
-    sendBtn.onclick = sendCanvasToOled;
-    golBtn.onclick = async () => { stopGif(); await sendPacket([CMD_OLED_MODE, 0]); };
-    reseedBtn.onclick = async () => { stopGif(); await sendPacket([CMD_OLED_MODE, 2]); };
+    // 17: Bulgarian Solitaire (animated piles -> 1..k staircase)
+    document.getElementById('vizBulgarian').onclick = () => {
+      setActiveViz('vizBulgarian');
+      let piles = [15];
+      const reset = () => {
+        let total = 21; // 1+2+3+4+5+6
+        piles = [];
+        while (total > 0) {
+          const v = Math.min(total, 1 + Math.floor(Math.random() * 8));
+          piles.push(v); total -= v;
+        }
+      };
+      reset();
+      let hold = 0;
+      startLoop(() => {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        piles.sort((a, b) => a - b);
+        const w = Math.max(4, Math.floor(120 / Math.max(piles.length, 1)));
+        ctx.fillStyle = '#fff';
+        piles.forEach((p, i) => {
+          const h = Math.min(30, p * 3);
+          ctx.fillRect(4 + i * w, 31 - h, Math.max(2, w - 2), h);
+        });
+        const stable = piles.every((v, i) => v === i + 1);
+        if (stable) {
+          if (++hold > 8) { hold = 0; reset(); }
+        } else {
+          const next = piles.map(v => v - 1).filter(v => v > 0);
+          next.push(piles.length);
+          piles = next;
+        }
+      }, 280);
+    };
 
+    // 22: Hexadecimal 7-Segment Display
+    const SEG = [0x3F,0x06,0x5B,0x4F,0x66,0x6D,0x7D,0x07,0x7F,0x6F,0x77,0x7C,0x39,0x5E,0x79,0x71];
+    function draw7Seg(x, y, d) {
+      const m = SEG[d & 15];
+      ctx.fillStyle = '#fff';
+      if (m & 1)  ctx.fillRect(x + 2, y, 8, 2);      // a
+      if (m & 2)  ctx.fillRect(x + 10, y + 2, 2, 8); // b
+      if (m & 4)  ctx.fillRect(x + 10, y + 12, 2, 8);// c
+      if (m & 8)  ctx.fillRect(x + 2, y + 20, 8, 2); // d
+      if (m & 16) ctx.fillRect(x, y + 12, 2, 8);     // e
+      if (m & 32) ctx.fillRect(x, y + 2, 2, 8);      // f
+      if (m & 64) ctx.fillRect(x + 2, y + 10, 8, 2); // g
+    }
+    document.getElementById('vizHex7').onclick = () => {
+      setActiveViz('vizHex7');
+      let n = (Date.now() & 0xFFFFFFFF) >>> 0;
+      startLoop(() => {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        n = (n + 1) >>> 0;
+        for (let i = 0; i < 8; i++) {
+          draw7Seg(2 + i * 16, 5, (n >>> ((7 - i) * 4)) & 15);
+        }
+      }, 150);
+    };
+
+    // 25: Thue-Morse Fractal Scroll
+    document.getElementById('vizThue').onclick = () => {
+      setActiveViz('vizThue');
+      let offset = 0;
+      const pop = (v) => { let c = 0; while (v) { v &= v - 1; c++; } return c; };
+      startLoop(() => {
+        const img = ctx.createImageData(128, 32);
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 128; x++) {
+            const on = (pop((x + offset) ^ y) & 1) === 1;
+            const i = (y * 128 + x) * 4;
+            img.data[i] = img.data[i+1] = img.data[i+2] = on ? 255 : 0;
+            img.data[i+3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        offset++;
+      }, 120);
+    };
+
+    // 31: The Rolling Dice
+    document.getElementById('vizDice').onclick = () => {
+      setActiveViz('vizDice');
+      // Die state: [top, bottom, north, south, east, west]
+      let d = [1, 6, 2, 5, 3, 4], rolls = 0;
+      const pips = {
+        1: [[12,12]], 2: [[6,6],[18,18]], 3: [[6,6],[12,12],[18,18]],
+        4: [[6,6],[18,6],[6,18],[18,18]], 5: [[6,6],[18,6],[12,12],[6,18],[18,18]],
+        6: [[6,6],[18,6],[6,12],[18,12],[6,18],[18,18]]
+      };
+      startLoop(() => {
+        const dir = Math.floor(Math.random() * 4);
+        const [t, b, n, s, e, w] = d;
+        if (dir === 0) d = [s, n, t, b, e, w];
+        else if (dir === 1) d = [n, s, b, t, e, w];
+        else if (dir === 2) d = [w, e, n, s, t, b];
+        else d = [e, w, n, s, b, t];
+        rolls++;
+        const home = d[0] === 1 && d[2] === 2;
+        ctx.fillStyle = home ? '#fff' : '#000';
+        ctx.fillRect(0, 0, 128, 32);
+        ctx.strokeStyle = home ? '#000' : '#fff';
+        ctx.fillStyle = home ? '#000' : '#fff';
+        ctx.strokeRect(4.5, 4.5, 23, 23);
+        pips[d[0]].forEach(([px, py]) => ctx.fillRect(3 + px, 3 + py, 3, 3));
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('31 DICE', 36, 12);
+        ctx.fillText(home ? `HOME! #${rolls}` : `ROLL #${rolls}`, 36, 26);
+      }, 300);
+    };
+
+    // Drawing & Upload
     document.getElementById('clearBtn').onclick = async () => {
-      stopGif();
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 128, 32);
+      stopAnim(); setActiveViz('');
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
       if (device && device.opened) await sendCanvasToOled();
     };
-
     document.getElementById('invertBtn').onclick = async () => {
       const img = ctx.getImageData(0, 0, 128, 32);
       for (let i = 0; i < img.data.length; i += 4) {
         const v = img.data[i] > 127 ? 0 : 255;
-        img.data[i] = img.data[i+1] = img.data[i+2] = v;
-        img.data[i+3] = 255;
+        img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
       }
       ctx.putImageData(img, 0, 0);
       if (device && device.opened) await sendCanvasToOled();
@@ -266,97 +416,71 @@
 
     function canvasPos(e) {
       const r = canvas.getBoundingClientRect();
-      return [
-        Math.floor((e.clientX - r.left) * 128 / r.width),
-        Math.floor((e.clientY - r.top) * 32 / r.height)
-      ];
+      return [Math.floor((e.clientX - r.left) * 128 / r.width), Math.floor((e.clientY - r.top) * 32 / r.height)];
     }
     canvas.onpointerdown = (e) => {
-      stopGif();
-      drawing = true;
+      stopAnim(); setActiveViz(''); drawing = true;
       const [x, y] = canvasPos(e);
-      const px = ctx.getImageData(x, y, 1, 1).data[0];
-      drawColor = px > 127 ? '#000' : '#fff';
-      ctx.fillStyle = drawColor;
-      ctx.fillRect(x, y, 1, 1);
+      drawColor = ctx.getImageData(x, y, 1, 1).data[0] > 127 ? '#000' : '#fff';
+      ctx.fillStyle = drawColor; ctx.fillRect(x, y, 1, 1);
     };
     canvas.onpointermove = (e) => {
       if (!drawing) return;
       const [x, y] = canvasPos(e);
-      ctx.fillStyle = drawColor;
-      ctx.fillRect(x, y, 1, 1);
+      ctx.fillStyle = drawColor; ctx.fillRect(x, y, 1, 1);
     };
     window.onpointerup = async () => {
       if (!drawing) return;
       drawing = false;
-      if (document.getElementById('liveDraw').checked && device && device.opened) {
-        await sendCanvasToOled();
-      }
+      if (document.getElementById('liveDraw').checked && device && device.opened) await sendCanvasToOled();
     };
 
-    function stopGif() {
-      if (gifTimer) { clearTimeout(gifTimer); gifTimer = null; }
-      stopGifBtn.disabled = true;
-    }
-    stopGifBtn.onclick = stopGif;
-
     function renderSourceToCanvas(src) {
-      const w = src.displayWidth || src.width;
-      const h = src.displayHeight || src.height;
+      const w = src.displayWidth || src.width, h = src.displayHeight || src.height;
       const rot = document.getElementById('rotate90').checked;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 128, 32);
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
       ctx.save();
       if (rot) {
-        ctx.translate(64, 16);
-        ctx.rotate(Math.PI / 2);
-        const scale = Math.min(32 / w, 128 / h);
-        ctx.drawImage(src, -w * scale / 2, -h * scale / 2, w * scale, h * scale);
+        ctx.translate(64, 16); ctx.rotate(Math.PI / 2);
+        const s = Math.min(32 / w, 128 / h);
+        ctx.drawImage(src, -w * s / 2, -h * s / 2, w * s, h * s);
       } else {
-        const scale = Math.min(128 / w, 32 / h);
-        ctx.drawImage(src, (128 - w * scale) / 2, (32 - h * scale) / 2, w * scale, h * scale);
+        const s = Math.min(128 / w, 32 / h);
+        ctx.drawImage(src, (128 - w * s) / 2, (32 - h * s) / 2, w * s, h * s);
       }
       ctx.restore();
-
       const thr = Number(document.getElementById('threshold').value);
       const inv = document.getElementById('invertImg').checked;
       const img = ctx.getImageData(0, 0, 128, 32);
       for (let i = 0; i < img.data.length; i += 4) {
         const lum = 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
-        const on = inv ? lum < thr : lum >= thr;
-        const v = on ? 255 : 0;
-        img.data[i] = img.data[i+1] = img.data[i+2] = v;
-        img.data[i+3] = 255;
+        const v = (inv ? lum < thr : lum >= thr) ? 255 : 0;
+        img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
       }
       ctx.putImageData(img, 0, 0);
     }
 
     async function handleFile(file) {
-      stopGif();
+      stopAnim(); setActiveViz('');
       if (file.type === 'image/gif' && 'ImageDecoder' in window) {
-        const buf = await file.arrayBuffer();
-        const decoder = new ImageDecoder({ data: buf, type: 'image/gif' });
+        const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: 'image/gif' });
         await decoder.tracks.ready;
         const count = decoder.tracks.selectedTrack.frameCount;
         let idx = 0;
-        stopGifBtn.disabled = false;
+        stopAnimBtn.disabled = false;
         const nextFrame = async () => {
           const { image } = await decoder.decode({ frameIndex: idx });
           renderSourceToCanvas(image);
           const delayMs = Math.max(80, Math.round((image.duration || 100000) / 1000));
           image.close();
-          if (device && device.opened) await sendCanvasToOled();
+          await sendCanvasToOled();
           idx = (idx + 1) % count;
-          gifTimer = setTimeout(nextFrame, delayMs);
+          animTimer = setTimeout(nextFrame, delayMs);
         };
         nextFrame();
       } else {
         const img = new Image();
-        img.onload = async () => {
-          lastImage = img;
-          renderSourceToCanvas(img);
-          if (device && device.opened) await sendCanvasToOled();
-        };
+        img.onload = async () => { lastImage = img; renderSourceToCanvas(img); await sendCanvasToOled(); };
         img.src = URL.createObjectURL(file);
       }
     }
@@ -367,18 +491,9 @@
     fileInput.onchange = () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); };
     dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('drag'); };
     dropzone.ondragleave = () => dropzone.classList.remove('drag');
-    dropzone.ondrop = (e) => {
-      e.preventDefault();
-      dropzone.classList.remove('drag');
-      if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
-    };
-
+    dropzone.ondrop = (e) => { e.preventDefault(); dropzone.classList.remove('drag'); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); };
     for (const id of ['threshold', 'invertImg', 'rotate90']) {
-      document.getElementById(id).oninput = async () => {
-        if (!lastImage) return;
-        renderSourceToCanvas(lastImage);
-        if (device && device.opened) await sendCanvasToOled();
-      };
+      document.getElementById(id).oninput = async () => { if (lastImage) { renderSourceToCanvas(lastImage); await sendCanvasToOled(); } };
     }
   </script>
 </body>
