@@ -59,9 +59,10 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
 #endif
 
 /* Custom Raw HID commands (outside VIA 0x01..0x18 range) */
-#define CMD_OLED_CHUNK 0xF0
-#define CMD_OLED_MODE  0xF1
-#define CMD_SOFT_DFU   0xF2
+#define CMD_OLED_CHUNK  0xF0
+#define CMD_OLED_MODE   0xF1
+#define CMD_SOFT_DFU    0xF2
+#define CMD_OLED_BRIGHT 0xF3
 
 #ifdef OLED_ENABLE
 
@@ -274,6 +275,10 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
                 oled_custom_mode = false;
                 gol_start_fade_in();
             }
+            return true;
+        }
+        case CMD_OLED_BRIGHT: {
+            oled_set_brightness(data[1]);
             return true;
         }
 #endif

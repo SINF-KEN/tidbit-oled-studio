@@ -121,6 +121,7 @@
         <button id="sendBtn" class="primary" disabled>Send Frame</button>
         <button id="clearBtn">Clear</button>
         <button id="invertBtn">Invert</button>
+        <label>OLED Brightness <input id="brightness" type="range" min="0" max="255" value="255" disabled /></label>
         <label><input type="checkbox" id="liveDraw" checked /> Live stream while drawing</label>
       </div>
     </div>
@@ -146,6 +147,7 @@
       </div>
       <div class="row">
         <label>Threshold <input id="threshold" type="range" min="0" max="255" value="128" /></label>
+        <label><input type="checkbox" id="ditherImg" checked /> Dither (Grayscale)</label>
         <label><input type="checkbox" id="invertImg" /> Invert</label>
         <label><input type="checkbox" id="rotate90" /> Rotate 90°</label>
         <button id="stopAnimBtn" disabled>Stop Animation</button>
@@ -155,7 +157,7 @@
 
   <script>
     const VID = 0x6E61, PID = 0x6064, USAGE_PAGE = 0xFF60, USAGE = 0x61;
-    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1;
+    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_OLED_BRIGHT = 0xF3;
 
     const canvas = document.getElementById('oled');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -177,12 +179,17 @@
       vizButtons.forEach(b => b.classList.toggle('active', b.id === activeId));
     }
 
+    const brightnessInput = document.getElementById('brightness');
     function setConnected(ok, msg) {
       dot.classList.toggle('ok', ok);
       statusText.textContent = msg;
       sendBtn.disabled = !ok;
       vizReseed.disabled = !ok;
+      brightnessInput.disabled = !ok;
     }
+    brightnessInput.oninput = async () => {
+      await sendPacket([CMD_OLED_BRIGHT, Number(brightnessInput.value)]);
+    };
 
     async function sendPacket(bytes) {
       if (!device || !device.opened) return;
@@ -451,11 +458,35 @@
       ctx.restore();
       const thr = Number(document.getElementById('threshold').value);
       const inv = document.getElementById('invertImg').checked;
+      const dither = document.getElementById('ditherImg').checked;
       const img = ctx.getImageData(0, 0, 128, 32);
-      for (let i = 0; i < img.data.length; i += 4) {
-        const lum = 0.299 * img.data[i] + 0.587 * img.data[i+1] + 0.114 * img.data[i+2];
-        const v = (inv ? lum < thr : lum >= thr) ? 255 : 0;
-        img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
+      const gray = new Float32Array(128 * 32);
+      for (let i = 0; i < 128 * 32; i++) {
+        let l = 0.299 * img.data[i * 4] + 0.587 * img.data[i * 4 + 1] + 0.114 * img.data[i * 4 + 2];
+        if (inv) l = 255 - l;
+        gray[i] = l;
+      }
+      if (dither) {
+        for (let y = 0; y < 32; y++) {
+          for (let x = 0; x < 128; x++) {
+            const idx = y * 128 + x;
+            const old = gray[idx];
+            const val = old >= thr ? 255 : 0;
+            const err = old - val;
+            gray[idx] = val;
+            if (x + 1 < 128) gray[idx + 1] += err * 7 / 16;
+            if (y + 1 < 32) {
+              if (x > 0) gray[idx + 127] += err * 3 / 16;
+              gray[idx + 128] += err * 5 / 16;
+              if (x + 1 < 128) gray[idx + 129] += err * 1 / 16;
+            }
+          }
+        }
+      }
+      for (let i = 0; i < 128 * 32; i++) {
+        const v = (dither ? gray[i] >= 128 : gray[i] >= thr) ? 255 : 0;
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
       }
       ctx.putImageData(img, 0, 0);
     }
@@ -492,7 +523,7 @@
     dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('drag'); };
     dropzone.ondragleave = () => dropzone.classList.remove('drag');
     dropzone.ondrop = (e) => { e.preventDefault(); dropzone.classList.remove('drag'); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); };
-    for (const id of ['threshold', 'invertImg', 'rotate90']) {
+    for (const id of ['threshold', 'ditherImg', 'invertImg', 'rotate90']) {
       document.getElementById(id).oninput = async () => { if (lastImage) { renderSourceToCanvas(lastImage); await sendCanvasToOled(); } };
     }
   </script>
