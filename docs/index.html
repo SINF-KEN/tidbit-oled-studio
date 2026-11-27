@@ -135,12 +135,26 @@
         <button id="vizGol" class="active">04 · Game of Life</button>
         <button id="vizReseed" disabled>Reseed GoL</button>
         <button id="vizChess">♟ Chess AI vs AI</button>
+        <select id="chessLayout" style="background:#21262d;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;">
+          <option value="1">Chess Layout 1 · Classic Showcase</option>
+          <option value="2">Chess Layout 2 · Tournament Clocks</option>
+          <option value="3">Chess Layout 3 · Minimalist Zen</option>
+          <option value="4">Chess Layout 4 · Pixel Art Duel</option>
+        </select>
         <button id="vizQueens">03 · Surviving Queens</button>
         <button id="vizBulgarian">17 · Bulgarian Solitaire</button>
         <button id="vizHex7">22 · Hex 7-Segment</button>
         <button id="vizThue">25 · Thue-Morse Fractal</button>
         <button id="vizDice">31 · Rolling Dice</button>
       </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <h2 style="margin:0;">Live Stats &amp; Telemetry Graph</h2>
+        <div id="statsSummary" style="font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">Frames: 0 · Active px: 0%</div>
+      </div>
+      <canvas id="statsGraph" width="740" height="120" style="width:100%;height:120px;background:#0b0d12;border:1px solid var(--border);border-radius:8px;display:block;"></canvas>
     </div>
 
     <div class="card">
@@ -170,6 +184,66 @@
 
     let device = null, drawing = false, drawColor = '#fff';
     let animTimer = null, lastImage = null, sending = false;
+
+    const statsCanvas = document.getElementById('statsGraph');
+    const sctx = statsCanvas.getContext('2d');
+    const statsSummary = document.getElementById('statsSummary');
+    let statHistory = [], statLabel = 'Active Pixels (%)', statMin = 0, statMax = 100, statMidLine = null;
+    let totalFramesSent = 0;
+
+    function pushStat(val, label, min, max, summary, midLine = null) {
+      if (label !== statLabel) { statHistory = []; statLabel = label; }
+      statMin = min; statMax = max; statMidLine = midLine;
+      statHistory.push(val);
+      if (statHistory.length > 100) statHistory.shift();
+      statsSummary.textContent = summary;
+      drawStatsGraph();
+    }
+
+    function drawStatsGraph() {
+      const w = statsCanvas.width, h = statsCanvas.height;
+      sctx.fillStyle = '#0b0d12';
+      sctx.fillRect(0, 0, w, h);
+      // Grid lines
+      sctx.strokeStyle = '#1e2430';
+      sctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const y = Math.round(h * i / 4) + 0.5;
+        sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(w, y); sctx.stroke();
+      }
+      if (statMidLine !== null) {
+        const my = h - ((statMidLine - statMin) / (statMax - statMin)) * (h - 20) - 10;
+        sctx.strokeStyle = '#3a4252';
+        sctx.setLineDash([4, 4]);
+        sctx.beginPath(); sctx.moveTo(0, my); sctx.lineTo(w, my); sctx.stroke();
+        sctx.setLineDash([]);
+      }
+      if (statHistory.length > 1) {
+        const pts = statHistory.map((v, i) => {
+          const x = (i / Math.max(1, statHistory.length - 1)) * (w - 16) + 8;
+          const norm = Math.max(0, Math.min(1, (v - statMin) / Math.max(1e-6, statMax - statMin)));
+          const y = h - norm * (h - 24) - 12;
+          return [x, y];
+        });
+        sctx.fillStyle = 'rgba(88, 166, 255, 0.14)';
+        sctx.beginPath();
+        sctx.moveTo(pts[0][0], h - 10);
+        pts.forEach(([x, y]) => sctx.lineTo(x, y));
+        sctx.lineTo(pts[pts.length - 1][0], h - 10);
+        sctx.closePath();
+        sctx.fill();
+
+        sctx.strokeStyle = '#58a6ff';
+        sctx.lineWidth = 2;
+        sctx.beginPath();
+        pts.forEach(([x, y], i) => i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y));
+        sctx.stroke();
+      }
+      sctx.fillStyle = '#8b949e';
+      sctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      sctx.fillText(statLabel, 10, 16);
+    }
+    drawStatsGraph();
 
     const dot = document.getElementById('dot');
     const statusText = document.getElementById('statusText');
@@ -234,6 +308,7 @@
             await sendPacket(pkt);
           }
         }
+        totalFramesSent++;
       } finally {
         sending = false;
       }
@@ -302,16 +377,21 @@
           golGen++;
           if (alive === 0 || golGen >= 180) { golPhase = 'out'; golStep = 0; }
         }
+        let popCount = 0;
         const img = ctx.createImageData(128, 32);
         for (let x = 0; x < 128; x++) {
           const col = golGrid[x];
           for (let y = 0; y < 32; y++) {
-            const v = ((col >>> y) & 1) ? 255 : 0;
+            const on = (col >>> y) & 1;
+            if (on) popCount++;
+            const v = on ? 255 : 0;
             const i = (y * 128 + x) * 4;
             img.data[i] = img.data[i+1] = img.data[i+2] = v; img.data[i+3] = 255;
           }
         }
         ctx.putImageData(img, 0, 0);
+        pushStat(popCount, 'GoL Population (alive cells / 4096)', 0, 2000,
+          `Gen ${golGen} · Alive: ${popCount} (${(popCount*100/4096).toFixed(1)}%) · Frames: ${totalFramesSent}`);
       }, 100);
     }
     vizReseed.onclick = startGolMirror;
@@ -374,12 +454,16 @@
       }
 
       const VAL = { P:100, N:320, B:330, R:500, Q:900, K:20000 };
-      let board, turn, wWins = 0, bWins = 0, lastMove = null, lastPiece = 'P', lastWhite = true, moveText = 'START', ply = 0, pause = 0, startTime = Date.now();
+      const chessLayoutSel = document.getElementById('chessLayout');
+      let board, turn, wWins = 0, bWins = 0, draws = 0, lastMove = null;
+      let lastPiece = 'P', lastWhite = true, lastWPiece = 'K', lastBPiece = 'Q';
+      let moveText = 'START', ply = 0, pause = 0, startTime = Date.now(), wClock = 300, bClock = 300, lastTick = Date.now();
 
       function initBoard() {
         const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
         board = rows.map(r => r.split(''));
-        turn = 'w'; lastMove = null; moveText = 'READY'; ply = 0; pause = 0; startTime = Date.now();
+        turn = 'w'; lastMove = null; moveText = 'READY'; ply = 0; pause = 0;
+        startTime = Date.now(); lastTick = Date.now(); wClock = 300; bClock = 300;
       }
       const isW = p => p >= 'A' && p <= 'Z';
       const isB = p => p >= 'a' && p <= 'z';
@@ -484,23 +568,18 @@
         return [w, b];
       }
 
-      function drawChess() {
-        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
-        const [wm, bm] = materialDiff(board);
-        const bAdv = bm - wm, wAdv = wm - bm;
-
-        // TOP: Black score + material + separator
-        vText(`B:${String(bWins).padStart(2,'0')}`, 2, 2);
-        vText(bAdv > 0 ? `+${bAdv}` : (bAdv < 0 ? `${bAdv}` : ' 0'), 19, 2);
-        for (let x = 0; x < 32; x++) vPx(x, 10, true);
-
-        // TOP-MID: Last moved 16x16 1-bit piece sprite!
-        vPiece(lastPiece, lastWhite, 8, 14);
-        vText(moveText.slice(0, 7), 2, 34);
-        for (let x = 0; x < 32; x++) vPx(x, 42, true);
-
-        // CENTER (y=46..78): 8x8 Chessboard (4x4 px per square)
-        const by = 46;
+      function vRect(vx, vy, vw, vh, on = true) {
+        for (let dy = 0; dy < vh; dy++) for (let dx = 0; dx < vw; dx++) vPx(vx + dx, vy + dy, on);
+      }
+      function vTextColor(str, vx, vy, on = true) {
+        for (let i = 0; i < str.length; i++) {
+          const g = FONT3X5[str[i].toUpperCase()] || FONT3X5[' '];
+          for (let r = 0; r < 5; r++)
+            for (let c = 0; c < 3; c++)
+              if ((g[r] >> (2 - c)) & 1) vPx(vx + i * 4 + c, vy + r, on);
+        }
+      }
+      function drawBoardAt(by) {
         for (let r = 0; r < 8; r++) {
           for (let c = 0; c < 8; c++) {
             const sx = c * 4, sy = by + r * 4;
@@ -511,53 +590,114 @@
             else if (dark) { vPx(sx, sy, true); }
             if (p !== '.') {
               if (isW(p)) {
-                // White piece: bright 2x2 core (+ top dot for major pieces)
                 vPx(sx+1, sy+1, true); vPx(sx+2, sy+1, true);
                 vPx(sx+1, sy+2, true); vPx(sx+2, sy+2, true);
                 if (p !== 'P') vPx(sx+1, sy, true);
               } else {
-                // Black piece: distinct 3px chevron/outline
                 vPx(sx+1, sy+1, true); vPx(sx+2, sy+2, true); vPx(sx+1, sy+2, true);
                 if (p !== 'p') vPx(sx+2, sy+1, true);
               }
             }
           }
         }
-        for (let x = 0; x < 32; x++) vPx(x, 81, true);
+      }
+      const fmtClock = (sec) => {
+        const s = Math.max(0, Math.floor(sec));
+        return `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+      };
 
-        // EVAL BAR (y=85..89)
+      function drawChess() {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        const [wm, bm] = materialDiff(board);
+        const bAdv = bm - wm, wAdv = wm - bm;
+        const elapsed = fmtClock((Date.now() - startTime) / 1000);
         const ev = Math.max(-1000, Math.min(1000, evalBoard(board)));
         const wBar = Math.round(((ev + 1000) / 2000) * 30);
-        for (let x = 1; x < 31; x++) {
-          vPx(x, 86, x <= wBar);
-          vPx(x, 87, x <= wBar);
+        const layout = chessLayoutSel.value;
+
+        if (layout === '2') {
+          // 2 · Tournament Clocks
+          vText(`B:${String(bWins).padStart(2,'0')}`, 8, 2);
+          if (turn === 'b') { vRect(1, 10, 30, 11, true); vTextColor(fmtClock(bClock), 6, 13, false); }
+          else { vRect(1, 10, 30, 1, true); vRect(1, 20, 30, 1, true); vText(fmtClock(bClock), 6, 13); }
+          vText('BLACK', 6, 25);
+          vRect(0, 34, 32, 1, true);
+          drawBoardAt(38);
+          vRect(0, 73, 32, 1, true);
+          vText(moveText.slice(0, 7), 2, 78);
+          vRect(1, 87, wBar, 2, true);
+          vRect(0, 94, 32, 1, true);
+          vText('WHITE', 6, 98);
+          if (turn === 'w') { vRect(1, 106, 30, 11, true); vTextColor(fmtClock(wClock), 6, 109, false); }
+          else { vRect(1, 106, 30, 1, true); vRect(1, 116, 30, 1, true); vText(fmtClock(wClock), 6, 109); }
+          vText(`W:${String(wWins).padStart(2,'0')}`, 8, 121);
+        } else if (layout === '3') {
+          // 3 · Minimalist Zen
+          vRect(0, 0, 32, 11, true);
+          vTextColor(`B ${String(bWins).padStart(2,'0')}`, 8, 3, false);
+          vText(elapsed, 6, 20);
+          vRect(0, 42, 32, 1, true);
+          drawBoardAt(46);
+          vRect(0, 81, 32, 1, true);
+          vText(moveText.slice(0, 7), 2, 95);
+          vRect(0, 117, 32, 11, true);
+          vTextColor(`W ${String(wWins).padStart(2,'0')}`, 8, 120, false);
+        } else if (layout === '4') {
+          // 4 · Pixel Art Duel
+          vText(`B:${String(bWins).padStart(2,'0')}`, 2, 2);
+          vText(bAdv > 0 ? `+${bAdv}` : (bAdv < 0 ? `${bAdv}` : ' 0'), 19, 2);
+          vPiece(lastBPiece, false, 8, 11);
+          vRect(0, 31, 32, 1, true);
+          drawBoardAt(35);
+          vRect(0, 70, 32, 1, true);
+          vRect(1, 73, wBar, 2, true);
+          vPiece(lastWPiece, true, 8, 79);
+          vText(elapsed, 6, 99);
+          vText(moveText.slice(0, 7), 2, 108);
+          vRect(0, 116, 32, 1, true);
+          vText(`W:${String(wWins).padStart(2,'0')}`, 2, 120);
+          vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 120);
+        } else {
+          // 1 · Classic Showcase
+          vText(`B:${String(bWins).padStart(2,'0')}`, 2, 2);
+          vText(bAdv > 0 ? `+${bAdv}` : (bAdv < 0 ? `${bAdv}` : ' 0'), 19, 2);
+          vRect(0, 10, 32, 1, true);
+          vPiece(lastPiece, lastWhite, 8, 14);
+          vText(moveText.slice(0, 7), 2, 34);
+          vRect(0, 42, 32, 1, true);
+          drawBoardAt(46);
+          vRect(0, 81, 32, 1, true);
+          vRect(1, 86, wBar, 2, true);
+          vText(turn === 'w' ? 'W TURN' : 'B TURN', 4, 96);
+          vText(elapsed, 6, 105);
+          vRect(0, 114, 32, 1, true);
+          vText(`W:${String(wWins).padStart(2,'0')}`, 2, 119);
+          vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 119);
         }
 
-        // BOTTOM: Turn indicator + live MM:SS time played + White score
-        const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
-        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-        const ss = String(elapsedSec % 60).padStart(2, '0');
-        vText(turn === 'w' ? 'W TURN' : 'B TURN', 4, 96);
-        vText(`${mm}:${ss}`, 6, 105);
-        for (let x = 0; x < 32; x++) vPx(x, 114, true);
-        vText(`W:${String(wWins).padStart(2,'0')}`, 2, 119);
-        vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 119);
+        pushStat(ev, 'Chess Evaluation (+White / -Black)', -1000, 1000,
+          `W:${wWins} B:${bWins} D:${draws} · Eval:${ev>0?'+':''}${(ev/100).toFixed(1)} · Time:${elapsed} · Frames:${totalFramesSent}`, 0);
       }
 
       initBoard();
       startLoop(() => {
+        const now = Date.now(), dt = (now - lastTick) / 1000; lastTick = now;
         if (pause > 0) {
           pause--;
           if (pause === 0) initBoard();
           drawChess();
           return;
         }
+        if (turn === 'w') wClock = Math.max(0, wClock - dt);
+        else bClock = Math.max(0, bClock - dt);
+
         const m = bestMove(board, turn);
         let wKing = false, bKing = false;
         if (m) {
           const moved = board[m[0]][m[1]];
           lastPiece = moved.toUpperCase();
           lastWhite = isW(moved);
+          if (lastWhite) lastWPiece = lastPiece; else lastBPiece = lastPiece;
           const files = 'ABCDEFGH';
           moveText = `${files[m[1]]}${8-m[0]}-${files[m[3]]}${8-m[2]}`;
           board = applyMove(board, m);
@@ -570,7 +710,7 @@
         }
         if (!wKing) { bWins++; moveText = 'B WINS'; pause = 6; }
         else if (!bKing) { wWins++; moveText = 'W WINS'; pause = 6; }
-        else if (!m || ply >= 80) { moveText = 'DRAW'; pause = 5; }
+        else if (!m || ply >= 80) { draws++; moveText = 'DRAW'; pause = 5; }
         else { turn = turn === 'w' ? 'b' : 'w'; }
         drawChess();
       }, 650);
