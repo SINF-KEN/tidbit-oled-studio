@@ -83,14 +83,10 @@ typedef struct {
     int8_t   board[64];     /* +1..+6 = White P,N,B,R,Q,K; -1..-6 = Black */
     int16_t  last_eval;
     uint16_t elapsed_sec;
-    uint32_t total_sec;
     uint16_t w_clock;
     uint16_t b_clock;
     uint16_t sec_timer;
     uint8_t  turn;          /* 0 = White, 1 = Black */
-    uint8_t  w_wins;
-    uint8_t  b_wins;
-    uint8_t  draws;
     uint8_t  last_from;
     uint8_t  last_to;
     uint8_t  last_piece;
@@ -101,6 +97,12 @@ typedef struct {
     uint8_t  pause;
     char     move_str[8];
 } chess_state_t;
+
+/* Persistent Chess session totals (outside union so switching modes never corrupts them!) */
+static uint32_t chess_total_sec = 0;
+static uint8_t  chess_w_wins = 0;
+static uint8_t  chess_b_wins = 0;
+static uint8_t  chess_draws = 0;
 
 typedef struct {
     uint8_t  bricks[6];     /* 6 rows x 8 cols of bricks (1 bit each) */
@@ -489,7 +491,7 @@ static void chess_render(void) {
 
     if (chess_layout == 2) {
         /* 2 · Tournament Clocks */
-        v_text("B:", 4, 2, true); v_num2(c->b_wins, 12, 2, true);
+        v_text("B:", 4, 2, true); v_num2(chess_b_wins, 12, 2, true);
         if (c->turn == 1) { v_rect(1, 10, 30, 11, true); v_clock(c->b_clock, 6, 13, false); }
         else { v_rect(1, 10, 30, 1, true); v_rect(1, 20, 30, 1, true); v_clock(c->b_clock, 6, 13, true); }
         v_text("BLACK", 6, 25, true);
@@ -502,21 +504,21 @@ static void chess_render(void) {
         v_text("WHITE", 6, 98, true);
         if (c->turn == 0) { v_rect(1, 106, 30, 11, true); v_clock(c->w_clock, 6, 109, false); }
         else { v_rect(1, 106, 30, 1, true); v_rect(1, 116, 30, 1, true); v_clock(c->w_clock, 6, 109, true); }
-        v_text("W:", 4, 121, true); v_num2(c->w_wins, 12, 121, true);
+        v_text("W:", 4, 121, true); v_num2(chess_w_wins, 12, 121, true);
     } else if (chess_layout == 3) {
         /* 3 · Minimalist Zen */
         v_rect(0, 0, 32, 11, true);
-        v_text("B ", 6, 3, false); v_num2(c->b_wins, 14, 3, false);
+        v_text("B ", 6, 3, false); v_num2(chess_b_wins, 14, 3, false);
         v_clock(c->elapsed_sec, 6, 20, true);
         v_rect(0, 42, 32, 1, true);
         chess_draw_board(46);
         v_rect(0, 81, 32, 1, true);
         v_text(c->move_str, 2, 95, true);
         v_rect(0, 117, 32, 11, true);
-        v_text("W ", 6, 120, false); v_num2(c->w_wins, 14, 120, false);
+        v_text("W ", 6, 120, false); v_num2(chess_w_wins, 14, 120, false);
     } else if (chess_layout == 4) {
         /* 4 · Pixel Art Duel */
-        v_text("B:", 1, 2, true); v_num2(c->b_wins, 9, 2, true); v_adv(b_adv, 20, 2, true);
+        v_text("B:", 1, 2, true); v_num2(chess_b_wins, 9, 2, true); v_adv(b_adv, 20, 2, true);
         v_piece16(c->last_b_piece, false, 8, 11);
         v_rect(0, 31, 32, 1, true);
         chess_draw_board(35);
@@ -526,10 +528,10 @@ static void chess_render(void) {
         v_clock(c->elapsed_sec, 6, 99, true);
         v_text(c->move_str, 2, 108, true);
         v_rect(0, 116, 32, 1, true);
-        v_text("W:", 1, 120, true); v_num2(c->w_wins, 9, 120, true); v_adv(w_adv, 20, 120, true);
+        v_text("W:", 1, 120, true); v_num2(chess_w_wins, 9, 120, true); v_adv(w_adv, 20, 120, true);
     } else {
         /* 1 · Classic Showcase */
-        v_text("B:", 1, 2, true); v_num2(c->b_wins, 9, 2, true); v_adv(b_adv, 20, 2, true);
+        v_text("B:", 1, 2, true); v_num2(chess_b_wins, 9, 2, true); v_adv(b_adv, 20, 2, true);
         v_rect(0, 10, 32, 1, true);
         v_piece16(c->last_piece, c->last_white, 8, 14);
         v_text(c->move_str, 2, 34, true);
@@ -537,10 +539,10 @@ static void chess_render(void) {
         chess_draw_board(46);
         v_rect(0, 81, 32, 1, true);
         v_rect(1, 86, wbar, 2, true);
-        v_char('T', 2, 95, true); v_clock((uint16_t)(c->total_sec > 5999 ? 5999 : c->total_sec), 10, 95, true);
+        v_char('T', 2, 95, true); v_clock((uint16_t)(chess_total_sec % 6000), 10, 95, true);
         v_char('G', 2, 104, true); v_clock(c->elapsed_sec, 10, 104, true);
         v_rect(0, 114, 32, 1, true);
-        v_text("W:", 1, 119, true); v_num2(c->w_wins, 9, 119, true); v_adv(w_adv, 20, 119, true);
+        v_text("W:", 1, 119, true); v_num2(chess_w_wins, 9, 119, true); v_adv(w_adv, 20, 119, true);
     }
 }
 
@@ -548,7 +550,7 @@ static void chess_tick(void) {
     chess_state_t *c = &mem.ch;
     if (timer_elapsed(c->sec_timer) >= 1000) {
         c->sec_timer = timer_read();
-        c->total_sec++;
+        chess_total_sec++;
         if (c->pause == 0) {
             c->elapsed_sec++;
             if (c->turn == 0 && c->w_clock > 0) c->w_clock--;
@@ -595,15 +597,15 @@ static void chess_tick(void) {
     c->last_eval = chess_eval(c->board);
 
     if (!wk) {
-        c->b_wins++;
+        chess_b_wins++;
         c->move_str[0]='B'; c->move_str[1]=' '; c->move_str[2]='W'; c->move_str[3]='I'; c->move_str[4]='N'; c->move_str[5]='S'; c->move_str[6]=0;
         c->pause = 6;
     } else if (!bk) {
-        c->w_wins++;
+        chess_w_wins++;
         c->move_str[0]='W'; c->move_str[1]=' '; c->move_str[2]='W'; c->move_str[3]='I'; c->move_str[4]='N'; c->move_str[5]='S'; c->move_str[6]=0;
         c->pause = 6;
     } else if (m == 0xFFFF || c->ply >= 80) {
-        c->draws++;
+        chess_draws++;
         c->move_str[0]='D'; c->move_str[1]='R'; c->move_str[2]='A'; c->move_str[3]='W'; c->move_str[4]=0;
         c->pause = 5;
     } else {
@@ -866,9 +868,9 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
             data[2] = chess_layout;
             if (oled_mode == MODE_CHESS) {
                 chess_state_t *c = &mem.ch;
-                data[3] = c->w_wins;
-                data[4] = c->b_wins;
-                data[5] = c->draws;
+                data[3] = chess_w_wins;
+                data[4] = chess_b_wins;
+                data[5] = chess_draws;
                 data[6] = (uint8_t)((uint16_t)c->last_eval >> 8);
                 data[7] = (uint8_t)((uint16_t)c->last_eval & 0xFF);
                 data[8] = c->ply;
