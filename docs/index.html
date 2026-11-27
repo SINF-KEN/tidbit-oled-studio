@@ -132,8 +132,9 @@
     <div class="card">
       <h2>Code Golf Benchmark Visualizers (Live on OLED — No Flashing)</h2>
       <div class="row">
-        <button id="vizGol" class="active">04 · Game of Life (On-Board)</button>
+        <button id="vizGol" class="active">04 · Game of Life</button>
         <button id="vizReseed" disabled>Reseed GoL</button>
+        <button id="vizChess">♟ Chess AI vs AI</button>
         <button id="vizQueens">03 · Surviving Queens</button>
         <button id="vizBulgarian">17 · Bulgarian Solitaire</button>
         <button id="vizHex7">22 · Hex 7-Segment</button>
@@ -176,7 +177,7 @@
     const sendBtn = document.getElementById('sendBtn');
     const vizReseed = document.getElementById('vizReseed');
     const stopAnimBtn = document.getElementById('stopAnimBtn');
-    const vizButtons = ['vizGol','vizQueens','vizBulgarian','vizHex7','vizThue','vizDice'].map(id => document.getElementById(id));
+    const vizButtons = ['vizGol','vizChess','vizQueens','vizBulgarian','vizHex7','vizThue','vizDice'].map(id => document.getElementById(id));
 
     function setActiveViz(activeId) {
       vizButtons.forEach(b => b.classList.toggle('active', b.id === activeId));
@@ -315,6 +316,262 @@
     }
     vizReseed.onclick = startGolMirror;
     document.getElementById('vizGol').onclick = startGolMirror;
+
+    // ♟ Chess AI vs AI (vertical 32x128 layout: Black score top, 8x8 board center, White score + 1-bit piece sprite bottom)
+    document.getElementById('vizChess').onclick = () => {
+      setActiveViz('vizChess');
+      // 1-bit 8x8 piece sprites (drawn scaled 2x -> 16x16 for last-moved piece showcase!)
+      const PIECE_ART = {
+        P: ['00011000','00111100','00011000','00111100','00111100','01111110','01111110','00000000'],
+        R: ['10111101','11111111','01111110','01111110','01111110','01111110','11111111','00000000'],
+        N: ['00111000','01111100','11101110','11111110','00111100','01111100','11111110','00000000'],
+        B: ['00011000','00111100','01101110','01111110','00111100','01111110','11111111','00000000'],
+        Q: ['10100101','10111101','01111110','01111110','01111110','01111110','11111111','00000000'],
+        K: ['00011000','00111100','00011000','01111110','11111111','01111110','11111111','00000000'],
+      };
+      // Tiny 3x5 pixel font for crisp vertical 32px text
+      const FONT3X5 = {
+        '0':[7,5,5,5,7],'1':[2,6,2,2,7],'2':[7,1,7,4,7],'3':[7,1,7,1,7],'4':[5,5,7,1,1],
+        '5':[7,4,7,1,7],'6':[7,4,7,5,7],'7':[7,1,1,1,1],'8':[7,5,7,5,7],'9':[7,5,7,1,7],
+        'A':[2,5,7,5,5],'B':[6,5,6,5,6],'C':[7,4,4,4,7],'D':[6,5,5,5,6],'E':[7,4,6,4,7],
+        'F':[7,4,6,4,4],'G':[7,4,5,5,7],'H':[5,5,7,5,5],'I':[7,2,2,2,7],'K':[5,5,6,5,5],
+        'L':[4,4,4,4,7],'M':[5,7,5,5,5],'N':[5,7,7,5,5],'O':[7,5,5,5,7],'P':[7,5,7,4,4],
+        'Q':[7,5,5,7,3],'R':[6,5,6,5,5],'S':[7,4,7,1,7],'T':[7,2,2,2,2],'U':[5,5,5,5,7],
+        'W':[5,5,5,7,5],'X':[5,5,2,5,5],'-':[0,0,7,0,0],'+':[0,2,7,2,0],':':[0,2,0,2,0],' ':[0,0,0,0,0]
+      };
+      // Vertical pixel helper: vx in 0..31 (left->right), vy in 0..127 (top->bottom)
+      // Maps to canvas (x = vy, y = 31 - vx) because canvas is rotated 90deg CW!
+      function vPx(vx, vy, on = true) {
+        if (vx < 0 || vx > 31 || vy < 0 || vy > 127) return;
+        ctx.fillStyle = on ? '#fff' : '#000';
+        ctx.fillRect(vy, 31 - vx, 1, 1);
+      }
+      function vText(str, vx, vy) {
+        for (let i = 0; i < str.length; i++) {
+          const g = FONT3X5[str[i].toUpperCase()] || FONT3X5[' '];
+          for (let r = 0; r < 5; r++)
+            for (let c = 0; c < 3; c++)
+              if ((g[r] >> (2 - c)) & 1) vPx(vx + i * 4 + c, vy + r, true);
+        }
+      }
+      function vPiece(type, isWhite, ox, oy) {
+        const art = PIECE_ART[type];
+        if (!art) return;
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const on = art[r][c] === '1';
+            if (!on) continue;
+            // White = filled solid, Black = outlined (hollow interior)
+            const edge = r === 0 || r === 7 || c === 0 || c === 7 ||
+              art[r-1][c] === '0' || art[r+1][c] === '0' || art[r][c-1] === '0' || art[r][c+1] === '0';
+            const fill = isWhite ? true : edge;
+            vPx(ox + c * 2, oy + r * 2, fill);
+            vPx(ox + c * 2 + 1, oy + r * 2, fill);
+            vPx(ox + c * 2, oy + r * 2 + 1, fill);
+            vPx(ox + c * 2 + 1, oy + r * 2 + 1, fill);
+          }
+        }
+      }
+
+      const VAL = { P:100, N:320, B:330, R:500, Q:900, K:20000 };
+      let board, turn, wWins = 0, bWins = 0, lastMove = null, lastPiece = 'P', lastWhite = true, moveText = 'START', ply = 0, pause = 0;
+
+      function initBoard() {
+        const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
+        board = rows.map(r => r.split(''));
+        turn = 'w'; lastMove = null; moveText = 'READY'; ply = 0; pause = 0;
+      }
+      const isW = p => p >= 'A' && p <= 'Z';
+      const isB = p => p >= 'a' && p <= 'z';
+      const sideOf = p => p === '.' ? null : (isW(p) ? 'w' : 'b');
+
+      function pseudoMoves(bd, side) {
+        const moves = [];
+        const add = (r1,c1,r2,c2) => {
+          if (r2<0||r2>7||c2<0||c2>7) return false;
+          const t = bd[r2][c2];
+          if (sideOf(t) === side) return false;
+          moves.push([r1,c1,r2,c2]);
+          return t === '.';
+        };
+        for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+          const p = bd[r][c];
+          if (sideOf(p) !== side) continue;
+          const u = p.toUpperCase();
+          if (u === 'P') {
+            const d = side === 'w' ? -1 : 1, start = side === 'w' ? 6 : 1;
+            if (r+d>=0 && r+d<8 && bd[r+d][c] === '.') {
+              moves.push([r,c,r+d,c]);
+              if (r === start && bd[r+2*d][c] === '.') moves.push([r,c,r+2*d,c]);
+            }
+            for (const dc of [-1, 1]) {
+              if (r+d>=0&&r+d<8&&c+dc>=0&&c+dc<8 && sideOf(bd[r+d][c+dc]) === (side==='w'?'b':'w'))
+                moves.push([r,c,r+d,c+dc]);
+            }
+          } else if (u === 'N') {
+            for (const [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) add(r,c,r+dr,c+dc);
+          } else if (u === 'K') {
+            for (let dr=-1;dr<=1;dr++) for (let dc=-1;dc<=1;dc++) if (dr||dc) add(r,c,r+dr,c+dc);
+          } else {
+            const dirs = u==='R' ? [[1,0],[-1,0],[0,1],[0,-1]]
+              : u==='B' ? [[1,1],[1,-1],[-1,1],[-1,-1]]
+              : [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+            for (const [dr,dc] of dirs) {
+              for (let k=1;k<8;k++) if (!add(r,c,r+dr*k,c+dc*k)) break;
+            }
+          }
+        }
+        return moves;
+      }
+
+      function applyMove(bd, m) {
+        const nb = bd.map(r => r.slice());
+        let p = nb[m[0]][m[1]];
+        nb[m[0]][m[1]] = '.';
+        if (p === 'P' && m[2] === 0) p = 'Q';
+        if (p === 'p' && m[2] === 7) p = 'q';
+        nb[m[2]][m[3]] = p;
+        return nb;
+      }
+
+      function evalBoard(bd) {
+        let s = 0;
+        for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+          const p = bd[r][c];
+          if (p === '.') continue;
+          const center = (3.5 - Math.abs(r - 3.5)) + (3.5 - Math.abs(c - 3.5));
+          const v = VAL[p.toUpperCase()] + center * 6;
+          s += isW(p) ? v : -v;
+        }
+        return s;
+      }
+
+      function bestMove(bd, side) {
+        const moves = pseudoMoves(bd, side);
+        if (!moves.length) return null;
+        let best = null, bestVal = side === 'w' ? -1e9 : 1e9;
+        // 2-ply minimax + alpha-beta + slight randomness for varied games
+        for (const m of moves) {
+          const nb = applyMove(bd, m);
+          const opp = side === 'w' ? 'b' : 'w';
+          const oppMoves = pseudoMoves(nb, opp);
+          let val = side === 'w' ? 1e9 : -1e9;
+          if (!oppMoves.length) {
+            val = evalBoard(nb);
+          } else {
+            for (const om of oppMoves) {
+              const v = evalBoard(applyMove(nb, om));
+              if (side === 'w') { if (v < val) val = v; if (val <= bestVal) break; }
+              else { if (v > val) val = v; if (val >= bestVal) break; }
+            }
+          }
+          val += (Math.random() - 0.5) * 18;
+          if ((side === 'w' && val > bestVal) || (side === 'b' && val < bestVal)) {
+            bestVal = val; best = m;
+          }
+        }
+        return best;
+      }
+
+      function materialDiff(bd) {
+        let w = 0, b = 0;
+        const mv = { P:1, N:3, B:3, R:5, Q:9, K:0 };
+        for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+          const p = bd[r][c];
+          if (isW(p)) w += mv[p];
+          else if (isB(p)) b += mv[p.toUpperCase()];
+        }
+        return [w, b];
+      }
+
+      function drawChess() {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        const [wm, bm] = materialDiff(board);
+        const bAdv = bm - wm, wAdv = wm - bm;
+
+        // TOP: Black score + material + separator
+        vText(`B:${String(bWins).padStart(2,'0')}`, 2, 2);
+        vText(bAdv > 0 ? `+${bAdv}` : (bAdv < 0 ? `${bAdv}` : ' 0'), 19, 2);
+        for (let x = 0; x < 32; x++) vPx(x, 10, true);
+
+        // TOP-MID: Last moved 16x16 1-bit piece sprite!
+        vPiece(lastPiece, lastWhite, 8, 14);
+        vText(moveText.slice(0, 7), 2, 34);
+        for (let x = 0; x < 32; x++) vPx(x, 42, true);
+
+        // CENTER (y=46..78): 8x8 Chessboard (4x4 px per square)
+        const by = 46;
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const sx = c * 4, sy = by + r * 4;
+            const dark = (r + c) % 2 === 1;
+            const p = board[r][c];
+            const isHL = lastMove && ((lastMove[0]===r && lastMove[1]===c) || (lastMove[2]===r && lastMove[3]===c));
+            if (isHL) { vPx(sx, sy, true); vPx(sx+3, sy+3, true); }
+            else if (dark) { vPx(sx, sy, true); }
+            if (p !== '.') {
+              if (isW(p)) {
+                // White piece: bright 2x2 core (+ top dot for major pieces)
+                vPx(sx+1, sy+1, true); vPx(sx+2, sy+1, true);
+                vPx(sx+1, sy+2, true); vPx(sx+2, sy+2, true);
+                if (p !== 'P') vPx(sx+1, sy, true);
+              } else {
+                // Black piece: distinct 3px chevron/outline
+                vPx(sx+1, sy+1, true); vPx(sx+2, sy+2, true); vPx(sx+1, sy+2, true);
+                if (p !== 'p') vPx(sx+2, sy+1, true);
+              }
+            }
+          }
+        }
+        for (let x = 0; x < 32; x++) vPx(x, 81, true);
+
+        // EVAL BAR (y=85..89)
+        const ev = Math.max(-1000, Math.min(1000, evalBoard(board)));
+        const wBar = Math.round(((ev + 1000) / 2000) * 30);
+        for (let x = 1; x < 31; x++) {
+          vPx(x, 86, x <= wBar);
+          vPx(x, 87, x <= wBar);
+        }
+
+        // BOTTOM: Turn indicator + White score
+        vText(turn === 'w' ? 'W TURN' : 'B TURN', 4, 96);
+        vText(`PLY ${String(ply).padStart(2,'0')}`, 4, 105);
+        for (let x = 0; x < 32; x++) vPx(x, 114, true);
+        vText(`W:${String(wWins).padStart(2,'0')}`, 2, 119);
+        vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 119);
+      }
+
+      initBoard();
+      startLoop(() => {
+        if (pause > 0) {
+          pause--;
+          if (pause === 0) initBoard();
+          drawChess();
+          return;
+        }
+        const m = bestMove(board, turn);
+        let wKing = false, bKing = false;
+        if (m) {
+          const moved = board[m[0]][m[1]];
+          lastPiece = moved.toUpperCase();
+          lastWhite = isW(moved);
+          const files = 'ABCDEFGH';
+          moveText = `${files[m[1]]}${8-m[0]}-${files[m[3]]}${8-m[2]}`;
+          board = applyMove(board, m);
+          lastMove = m;
+          ply++;
+        }
+        for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+          if (board[r][c] === 'K') wKing = true;
+          if (board[r][c] === 'k') bKing = true;
+        }
+        if (!wKing) { bWins++; moveText = 'B WINS'; pause = 6; }
+        else if (!bKing) { wWins++; moveText = 'W WINS'; pause = 6; }
+        else if (!m || ply >= 80) { moveText = 'DRAW'; pause = 5; }
+        else { turn = turn === 'w' ? 'b' : 'w'; }
+        drawChess();
+      }, 650);
+    };
 
     function startLoop(fn, ms) {
       stopAnim();
