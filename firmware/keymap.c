@@ -65,9 +65,12 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
 #ifdef OLED_ENABLE
 
 typedef enum {
-    MODE_GOL    = 0,
-    MODE_CUSTOM = 1,
-    MODE_CHESS  = 3
+    MODE_GOL      = 0,
+    MODE_CUSTOM   = 1,
+    MODE_CHESS    = 3,
+    MODE_BREAKOUT = 4,
+    MODE_ANT      = 5,
+    MODE_STARS    = 6
 } oled_mode_t;
 
 typedef enum {
@@ -98,10 +101,33 @@ typedef struct {
     char     move_str[8];
 } chess_state_t;
 
-/* Share RAM between 512B GoL grid and Chess state -> ZERO extra SRAM! */
+typedef struct {
+    uint8_t  bricks[6];     /* 6 rows x 8 cols of bricks (1 bit each) */
+    int8_t   bx, by;        /* ball pos (0..31, 0..127) */
+    int8_t   vx, vy;        /* ball vel */
+    int8_t   pad;           /* paddle x (0..24) */
+    uint8_t  score;
+} breakout_state_t;
+
+typedef struct {
+    uint8_t  grid[512];     /* 32x128 1-bit grid for Langton's Ant */
+    uint8_t  ax, ay, dir;
+    uint16_t steps;
+} ant_state_t;
+
+typedef struct {
+    int8_t   x[24];
+    int8_t   y[24];
+    uint8_t  z[24];
+} stars_state_t;
+
+/* Share RAM between all on-board modes -> ZERO extra SRAM! */
 static union {
-    uint32_t      gol_grid[128];
-    chess_state_t ch;
+    uint32_t         gol_grid[128];
+    chess_state_t    ch;
+    breakout_state_t brk;
+    ant_state_t      ant;
+    stars_state_t    st;
 } mem;
 
 static uint32_t    rng_state = 0xACE1BEEFu;
@@ -645,16 +671,145 @@ static void gol_tick(void) {
     gol_pop = pop;
 }
 
+/* ---------- On-board AI Breakout (vertical 32x128) ---------- */
+static void breakout_init(void) {
+    breakout_state_t *b = &mem.brk;
+    for (uint8_t r = 0; r < 6; r++) b->bricks[r] = 0xFF;
+    b->bx = 16; b->by = 90;
+    b->vx = (fast_rand32() & 1) ? 1 : -1;
+    b->vy = -2;
+    b->pad = 12;
+    b->score = 0;
+}
+
+static void breakout_tick(void) {
+    if (timer_elapsed(anim_timer) < 45) return;
+    anim_timer = timer_read();
+    breakout_state_t *b = &mem.brk;
+
+    b->bx += b->vx;
+    b->by += b->vy;
+    if (b->bx <= 1)  { b->bx = 1;  b->vx =  1; }
+    if (b->bx >= 30) { b->bx = 30; b->vx = -1; }
+    if (b->by <= 12) { b->by = 12; b->vy =  2; }
+
+    /* Brick collision (y = 16..39, 6 rows of 4px each, 8 cols of 4px each) */
+    if (b->by >= 16 && b->by < 40) {
+        uint8_t r = (uint8_t)((b->by - 16) >> 2);
+        uint8_t c = (uint8_t)(b->bx >> 2);
+        if (b->bricks[r] & (1u << c)) {
+            b->bricks[r] &= (uint8_t)~(1u << c);
+            b->vy = -b->vy;
+            b->score++;
+        }
+    }
+
+    /* Simple AI paddle tracks ball */
+    int8_t target = b->bx - 4;
+    if (b->pad < target && b->pad < 24) b->pad += 2;
+    else if (b->pad > target && b->pad > 0) b->pad -= 2;
+
+    /* Paddle bounce at y = 118 */
+    if (b->by >= 116 && b->by <= 120 && b->vy > 0 && b->bx >= b->pad - 1 && b->bx <= b->pad + 9) {
+        b->vy = -2;
+        b->vx = (b->bx < b->pad + 4) ? -1 : 1;
+    }
+    if (b->by >= 126) { breakout_init(); return; }
+
+    /* Check if all bricks cleared */
+    uint8_t rem = 0;
+    for (uint8_t r = 0; r < 6; r++) rem |= b->bricks[r];
+    if (!rem) { for (uint8_t r = 0; r < 6; r++) b->bricks[r] = 0xFF; }
+
+    oled_clear();
+    v_text("BRK ", 2, 2, true); v_num2(b->score, 18, 2, true);
+    v_rect(0, 10, 32, 1, true);
+    for (uint8_t r = 0; r < 6; r++) {
+        for (uint8_t c = 0; c < 8; c++) {
+            if (b->bricks[r] & (1u << c)) v_rect(c * 4 + 1, 16 + r * 4, 3, 3, true);
+        }
+    }
+    v_rect((uint8_t)b->bx, (uint8_t)b->by, 2, 2, true);
+    v_rect((uint8_t)b->pad, 118, 8, 2, true);
+}
+
+/* ---------- On-board Langton's Ant (1x1 vertical 32x128) ---------- */
+static void ant_init(void) {
+    ant_state_t *a = &mem.ant;
+    for (uint16_t i = 0; i < 512; i++) a->grid[i] = 0;
+    a->ax = 16; a->ay = 64; a->dir = (uint8_t)(fast_rand32() & 3);
+    a->steps = 0;
+    oled_clear();
+}
+
+static void ant_tick(void) {
+    if (timer_elapsed(anim_timer) < 25) return;
+    anim_timer = timer_read();
+    ant_state_t *a = &mem.ant;
+    static const int8_t dx[4] = {0, 1, 0, -1};
+    static const int8_t dy[4] = {-1, 0, 1, 0};
+
+    for (uint8_t k = 0; k < 6; k++) {
+        uint16_t idx = ((uint16_t)a->ay << 2) | (a->ax >> 3);
+        uint8_t  bit = 1u << (a->ax & 7);
+        bool on = (a->grid[idx] & bit) != 0;
+        a->dir = (a->dir + (on ? 3 : 1)) & 3;
+        a->grid[idx] ^= bit;
+        v_px(a->ax, a->ay, !on);
+        a->ax = (a->ax + dx[a->dir]) & 31;
+        a->ay = (a->ay + dy[a->dir]) & 127;
+        if (++a->steps >= 6000) { ant_init(); return; }
+    }
+}
+
+/* ---------- On-board 3D Starfield (vertical 32x128) ---------- */
+static void stars_init(void) {
+    stars_state_t *s = &mem.st;
+    for (uint8_t i = 0; i < 24; i++) {
+        s->x[i] = (int8_t)((fast_rand32() % 63) - 31);
+        s->y[i] = (int8_t)((fast_rand32() % 127) - 63);
+        s->z[i] = (uint8_t)(1 + (fast_rand32() & 31));
+    }
+}
+
+static void stars_tick(void) {
+    if (timer_elapsed(anim_timer) < 40) return;
+    anim_timer = timer_read();
+    stars_state_t *s = &mem.st;
+    oled_clear();
+    for (uint8_t i = 0; i < 24; i++) {
+        if (s->z[i] <= 2) {
+            s->x[i] = (int8_t)((fast_rand32() % 63) - 31);
+            s->y[i] = (int8_t)((fast_rand32() % 127) - 63);
+            s->z[i] = 32;
+        } else {
+            s->z[i] -= 2;
+        }
+        int16_t sx = 16 + ((int16_t)s->x[i] * 16) / s->z[i];
+        int16_t sy = 64 + ((int16_t)s->y[i] * 32) / s->z[i];
+        if (sx >= 0 && sx < 32 && sy >= 0 && sy < 128) {
+            v_px((uint8_t)sx, (uint8_t)sy, true);
+            if (s->z[i] < 12 && sx < 31 && sy < 127) v_px((uint8_t)(sx + 1), (uint8_t)sy, true);
+        }
+    }
+}
+
 bool oled_task_user(void) {
     if (!mode_inited) {
         mode_inited = true;
         rng_state ^= ((uint32_t)timer_read() << 16) ^ 0x9E3779B9u;
         if (oled_mode == MODE_CHESS) { chess_init(); chess_render(); }
         else if (oled_mode == MODE_GOL) { gol_start_fade_in(); }
+        else if (oled_mode == MODE_BREAKOUT) { breakout_init(); }
+        else if (oled_mode == MODE_ANT) { ant_init(); }
+        else if (oled_mode == MODE_STARS) { stars_init(); }
         anim_timer = timer_read();
     }
     if (oled_mode == MODE_CHESS) chess_tick();
     else if (oled_mode == MODE_GOL) gol_tick();
+    else if (oled_mode == MODE_BREAKOUT) breakout_tick();
+    else if (oled_mode == MODE_ANT) ant_tick();
+    else if (oled_mode == MODE_STARS) stars_tick();
     return false;
 }
 
@@ -686,6 +841,15 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
                 if (data[2] >= 1 && data[2] <= 4) chess_layout = data[2];
                 if (oled_mode != MODE_CHESS) { oled_mode = MODE_CHESS; chess_init(); }
                 chess_render();
+            } else if (data[1] == 4) {
+                oled_mode = MODE_BREAKOUT;
+                breakout_init();
+            } else if (data[1] == 5) {
+                oled_mode = MODE_ANT;
+                ant_init();
+            } else if (data[1] == 6) {
+                oled_mode = MODE_STARS;
+                stars_init();
             }
             return true;
         }

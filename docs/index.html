@@ -130,21 +130,32 @@
     </div>
 
     <div class="card">
-      <h2>Code Golf Benchmark Visualizers (Live on OLED — No Flashing)</h2>
+      <h2>On-Board Modes (Keep Running Even When Disconnected)</h2>
       <div class="row">
-        <button id="vizGol" class="active">04 · Game of Life</button>
-        <button id="vizReseed" disabled>Reseed GoL</button>
-        <button id="vizChess">♟ Chess AI vs AI</button>
+        <button id="vizChess" class="active">♟ Chess AI vs AI</button>
         <select id="chessLayout" style="background:#21262d;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;">
-          <option value="1">Chess Layout 1 · Classic Showcase</option>
-          <option value="2">Chess Layout 2 · Tournament Clocks</option>
-          <option value="3">Chess Layout 3 · Minimalist Zen</option>
-          <option value="4">Chess Layout 4 · Pixel Art Duel</option>
+          <option value="1">Layout 1 · Classic Showcase</option>
+          <option value="2">Layout 2 · Tournament Clocks</option>
+          <option value="3">Layout 3 · Minimalist Zen</option>
+          <option value="4">Layout 4 · Pixel Art Duel</option>
         </select>
+        <button id="vizGol">04 · Game of Life</button>
+        <button id="vizReseed" disabled>Reseed GoL</button>
+        <button id="vizBreakout">🧱 Breakout AI</button>
+        <button id="vizAnt">🐜 Langton's Ant</button>
+        <button id="vizStars">✨ 3D Starfield</button>
+      </div>
+      <h2 style="margin-top:6px;">Live WebHID Arcade, Demoscene &amp; Audio (No Flashing)</h2>
+      <div class="row">
+        <button id="vizTetris">🟦 AI Tetris</button>
+        <button id="vizSand">🏜️ Falling Sand</button>
+        <button id="vizRule110">📐 Rule 110</button>
+        <button id="vizCube">🧊 3D Wireframe Cube</button>
+        <button id="vizAudio">🎵 Audio FFT Visualizer</button>
         <button id="vizQueens">03 · Surviving Queens</button>
         <button id="vizBulgarian">17 · Bulgarian Solitaire</button>
         <button id="vizHex7">22 · Hex 7-Segment</button>
-        <button id="vizThue">25 · Thue-Morse Fractal</button>
+        <button id="vizThue">25 · Thue-Morse</button>
         <button id="vizDice">31 · Rolling Dice</button>
       </div>
     </div>
@@ -251,7 +262,7 @@
     const sendBtn = document.getElementById('sendBtn');
     const vizReseed = document.getElementById('vizReseed');
     const stopAnimBtn = document.getElementById('stopAnimBtn');
-    const vizButtons = ['vizGol','vizChess','vizQueens','vizBulgarian','vizHex7','vizThue','vizDice'].map(id => document.getElementById(id));
+    const vizButtons = ['vizGol','vizChess','vizBreakout','vizAnt','vizStars','vizTetris','vizSand','vizRule110','vizCube','vizAudio','vizQueens','vizBulgarian','vizHex7','vizThue','vizDice'].map(id => document.getElementById(id));
 
     function setActiveViz(activeId) {
       vizButtons.forEach(b => b.classList.toggle('active', b.id === activeId));
@@ -784,6 +795,211 @@
       };
       tick();
     }
+
+    // On-board modes 4 (Breakout AI), 5 (Langton's Ant), 6 (3D Starfield)
+    document.getElementById('vizBreakout').onclick = async () => {
+      stopAnim(); setActiveViz('vizBreakout');
+      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 4]);
+    };
+    document.getElementById('vizAnt').onclick = async () => {
+      stopAnim(); setActiveViz('vizAnt');
+      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 5]);
+    };
+    document.getElementById('vizStars').onclick = async () => {
+      stopAnim(); setActiveViz('vizStars');
+      if (device && device.opened) await sendPacket([CMD_OLED_MODE, 6]);
+    };
+
+    // Helper for vertical 32x128 drawing in WebHID visualizers
+    function vPxG(vx, vy, on = true) {
+      if (vx < 0 || vx > 31 || vy < 0 || vy > 127) return;
+      ctx.fillStyle = on ? '#fff' : '#000';
+      ctx.fillRect(vy, 31 - vx, 1, 1);
+    }
+    function vRectG(vx, vy, vw, vh, on = true) {
+      for (let dy = 0; dy < vh; dy++) for (let dx = 0; dx < vw; dx++) vPxG(vx + dx, vy + dy, on);
+    }
+
+    // 🟦 AI Tetris (10x20 vertical well at 3x3 px per block!)
+    document.getElementById('vizTetris').onclick = () => {
+      setActiveViz('vizTetris');
+      const W = 10, H = 20;
+      const SHAPES = [
+        [[1,1,1,1]], [[1,1],[1,1]], [[0,1,0],[1,1,1]],
+        [[1,0,0],[1,1,1]], [[0,0,1],[1,1,1]], [[0,1,1],[1,1,0]], [[1,1,0],[0,1,1]]
+      ];
+      let well = Array.from({length: H}, () => new Uint8Array(W));
+      let lines = 0, cur = null;
+      const rot = (m) => m[0].map((_, i) => m.map(r => r[i]).reverse());
+      const fits = (s, x, y) => {
+        for (let r = 0; r < s.length; r++)
+          for (let c = 0; c < s[0].length; c++)
+            if (s[r][c] && (x+c<0 || x+c>=W || y+r>=H || (y+r>=0 && well[y+r][x+c]))) return false;
+        return true;
+      };
+      const spawn = () => {
+        const base = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+        let best = { s: base, x: 3, score: -1e9 };
+        let s = base;
+        for (let r = 0; r < 4; r++) {
+          for (let x = 0; x <= W - s[0].length; x++) {
+            let y = 0; while (fits(s, x, y + 1)) y++;
+            if (!fits(s, x, y)) continue;
+            // Score landing: prefer lower y, fewer holes, completed lines
+            let holes = 0, complete = 0;
+            const tmp = well.map(row => row.slice());
+            for (let dr=0;dr<s.length;dr++) for (let dc=0;dc<s[0].length;dc++) if (s[dr][dc] && y+dr>=0) tmp[y+dr][x+dc]=1;
+            for (let row=0;row<H;row++) if (tmp[row].every(v=>v)) complete++;
+            for (let col=0;col<W;col++) { let seen=false; for (let row=0;row<H;row++) { if (tmp[row][col]) seen=true; else if (seen) holes++; } }
+            const sc = y * 4 + complete * 40 - holes * 15;
+            if (sc > best.score) best = { s, x, score: sc };
+          }
+          s = rot(s);
+        }
+        cur = { s: best.s, x: best.x, y: 0 };
+        if (!fits(cur.s, cur.x, cur.y)) { well = Array.from({length: H}, () => new Uint8Array(W)); lines = 0; }
+      };
+      spawn();
+      startLoop(() => {
+        if (fits(cur.s, cur.x, cur.y + 1)) { cur.y++; }
+        else {
+          for (let r=0;r<cur.s.length;r++) for (let c=0;c<cur.s[0].length;c++)
+            if (cur.s[r][c] && cur.y+r>=0) well[cur.y+r][cur.x+c] = 1;
+          for (let r=H-1;r>=0;r--) if (well[r].every(v=>v)) { well.splice(r,1); well.unshift(new Uint8Array(W)); lines++; r++; }
+          spawn();
+        }
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        // Border around 10x20 well (x=1..30, y=58..118)
+        vRectG(0, 56, 32, 1, true); vRectG(0, 120, 32, 1, true);
+        for (let r=0;r<H;r++) for (let c=0;c<W;c++) if (well[r][c]) vRectG(1+c*3, 58+r*3, 2, 2, true);
+        for (let r=0;r<cur.s.length;r++) for (let c=0;c<cur.s[0].length;c++)
+          if (cur.s[r][c]) vRectG(1+(cur.x+c)*3, 58+(cur.y+r)*3, 2, 2, true);
+        pushStat(lines, 'AI Tetris Lines Cleared', 0, Math.max(10, lines + 2), `TETRIS · Lines: ${lines} · Frames: ${totalFramesSent}`);
+      }, 110);
+    };
+
+    // 🏜️ Falling Sand (live vertical 32x128 physics!)
+    document.getElementById('vizSand').onclick = () => {
+      setActiveViz('vizSand');
+      let sand = new Uint8Array(32 * 128), grains = 0;
+      startLoop(() => {
+        // Pour 3 grains from swaying spout at top
+        const spout = Math.floor(16 + Math.sin(grains * 0.05) * 10);
+        for (let k = -1; k <= 1; k++) {
+          const sx = Math.max(1, Math.min(30, spout + k));
+          sand[sx] = 1; grains++;
+        }
+        // Step physics bottom-up
+        for (let y = 126; y >= 0; y--) {
+          for (let x = 0; x < 32; x++) {
+            const i = y * 32 + x;
+            if (!sand[i]) continue;
+            if (!sand[i + 32]) { sand[i] = 0; sand[i + 32] = 1; }
+            else {
+              const d = Math.random() < 0.5 ? -1 : 1;
+              if (x+d>=0 && x+d<32 && !sand[i+32+d]) { sand[i]=0; sand[i+32+d]=1; }
+              else if (x-d>=0 && x-d<32 && !sand[i+32-d]) { sand[i]=0; sand[i+32-d]=1; }
+            }
+          }
+        }
+        let topFull = 0; for (let x=0;x<32;x++) if (sand[6*32+x]) topFull++;
+        if (topFull > 10) { sand.fill(0); grains = 0; }
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        let cnt = 0;
+        for (let y=0;y<128;y++) for (let x=0;x<32;x++) if (sand[y*32+x]) { vPxG(x, y, true); cnt++; }
+        pushStat(cnt, 'Falling Sand Grains', 0, 4096, `SAND · Grains: ${cnt} · Frames: ${totalFramesSent}`);
+      }, 75);
+    };
+
+    // 📐 Rule 110 (scrolling 1D cellular automaton)
+    document.getElementById('vizRule110').onclick = () => {
+      setActiveViz('vizRule110');
+      let rows = Array.from({length: 128}, () => new Uint8Array(32));
+      rows[127][30] = 1;
+      let step = 0;
+      startLoop(() => {
+        const prev = rows[127];
+        const next = new Uint8Array(32);
+        for (let x = 0; x < 32; x++) {
+          const pat = (prev[(x+31)&31] << 2) | (prev[x] << 1) | prev[(x+1)&31];
+          next[x] = (110 >> pat) & 1;
+        }
+        rows.shift(); rows.push(next); step++;
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        let cnt = 0;
+        for (let y=0;y<128;y++) for (let x=0;x<32;x++) if (rows[y][x]) { vPxG(x, y, true); cnt++; }
+        pushStat(cnt, 'Rule 110 Active Cells', 0, 4096, `RULE 110 · Gen: ${step} · Active: ${cnt}`);
+      }, 80);
+    };
+
+    // 🧊 3D Spinning Wireframe Cube
+    document.getElementById('vizCube').onclick = () => {
+      setActiveViz('vizCube');
+      const V = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+      const E = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      let a = 0;
+      const line = (x0,y0,x1,y1) => {
+        x0|=0; y0|=0; x1|=0; y1|=0;
+        let dx=Math.abs(x1-x0), dy=-Math.abs(y1-y0), sx=x0<x1?1:-1, sy=y0<y1?1:-1, err=dx+dy;
+        while (true) {
+          vPxG(x0, y0, true);
+          if (x0===x1 && y0===y1) break;
+          const e2 = 2*err;
+          if (e2 >= dy) { err += dy; x0 += sx; }
+          if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+      };
+      startLoop(() => {
+        a += 0.09;
+        const ca=Math.cos(a), sa=Math.sin(a), cb=Math.cos(a*0.7), sb=Math.sin(a*0.7);
+        const pts = V.map(([x,y,z]) => {
+          const x1 = x*ca - z*sa, z1 = x*sa + z*ca;
+          const y2 = y*cb - z1*sb, z2 = y*sb + z1*cb + 3.4;
+          const sc = 28 / z2;
+          return [16 + x1 * sc, 64 + y2 * sc * 1.6];
+        });
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+        E.forEach(([i,j]) => line(pts[i][0], pts[i][1], pts[j][0], pts[j][1]));
+        pushStat(Math.round((Math.sin(a)+1)*50), '3D Cube Rotation Phase (%)', 0, 100, `3D CUBE · Angle: ${Math.round((a*180/Math.PI)%360)}° · Frames: ${totalFramesSent}`);
+      }, 70);
+    };
+
+    // 🎵 Live Audio FFT Spectrum Visualizer (Mic / System Audio via Web Audio API)
+    let audioStream = null, audioCtx = null;
+    document.getElementById('vizAudio').onclick = async () => {
+      setActiveViz('vizAudio');
+      try {
+        if (!audioStream) {
+          audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        const src = audioCtx.createMediaStreamSource(audioStream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        const peaks = new Float32Array(16);
+        startLoop(() => {
+          analyser.getByteFrequencyData(bins);
+          ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 32);
+          let energy = 0;
+          for (let i = 0; i < 16; i++) {
+            const v = bins[i];
+            energy += v;
+            const len = Math.round((v / 255) * 30);
+            if (len > peaks[i]) peaks[i] = len;
+            else peaks[i] = Math.max(0, peaks[i] - 0.6);
+            const y = 4 + i * 7;
+            vRectG(0, y, len, 5, true);
+            vRectG(Math.min(31, Math.round(peaks[i])), y, 1, 5, true);
+          }
+          const avg = Math.round(energy / 16);
+          pushStat(avg, 'Live Audio FFT Energy (0-255)', 0, 255, `AUDIO FFT · Level: ${avg} · Encoder = Volume · Frames: ${totalFramesSent}`);
+        }, 70);
+      } catch (e) {
+        statusText.textContent = `Audio permission needed: ${e.message}`;
+      }
+    };
 
     // 03: Surviving Queens (8x8 board + status)
     document.getElementById('vizQueens').onclick = () => {
