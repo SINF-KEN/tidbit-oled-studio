@@ -526,7 +526,7 @@
       const chessLayoutSel = document.getElementById('chessLayout');
       let board, turn, wWins = 0, bWins = 0, draws = 0, lastMove = null;
       let lastPiece = 'P', lastWhite = true, lastWPiece = 'K', lastBPiece = 'Q';
-      let moveText = 'START', ply = 0, pause = 0, startTime = Date.now(), wClock = 300, bClock = 300, lastTick = Date.now();
+      let moveText = 'START', ply = 0, pause = 0, startTime = Date.now(), sessionStart = Date.now(), wClock = 300, bClock = 300, lastTick = Date.now();
 
       function initBoard() {
         const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
@@ -737,8 +737,8 @@
           drawBoardAt(46);
           vRect(0, 81, 32, 1, true);
           vRect(1, 86, wBar, 2, true);
-          vText(turn === 'w' ? 'W TURN' : 'B TURN', 4, 96);
-          vText(elapsed, 6, 105);
+          vText('T ' + fmtClock((Date.now() - sessionStart) / 1000), 2, 95);
+          vText('G ' + elapsed, 2, 104);
           vRect(0, 114, 32, 1, true);
           vText(`W:${String(wWins).padStart(2,'0')}`, 2, 119);
           vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 119);

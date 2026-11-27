@@ -83,6 +83,7 @@ typedef struct {
     int8_t   board[64];     /* +1..+6 = White P,N,B,R,Q,K; -1..-6 = Black */
     int16_t  last_eval;
     uint16_t elapsed_sec;
+    uint32_t total_sec;
     uint16_t w_clock;
     uint16_t b_clock;
     uint16_t sec_timer;
@@ -536,8 +537,8 @@ static void chess_render(void) {
         chess_draw_board(46);
         v_rect(0, 81, 32, 1, true);
         v_rect(1, 86, wbar, 2, true);
-        v_text(c->turn == 0 ? "W TURN" : "B TURN", 4, 96, true);
-        v_clock(c->elapsed_sec, 6, 105, true);
+        v_char('T', 2, 95, true); v_clock((uint16_t)(c->total_sec > 5999 ? 5999 : c->total_sec), 10, 95, true);
+        v_char('G', 2, 104, true); v_clock(c->elapsed_sec, 10, 104, true);
         v_rect(0, 114, 32, 1, true);
         v_text("W:", 1, 119, true); v_num2(c->w_wins, 9, 119, true); v_adv(w_adv, 20, 119, true);
     }
@@ -547,6 +548,7 @@ static void chess_tick(void) {
     chess_state_t *c = &mem.ch;
     if (timer_elapsed(c->sec_timer) >= 1000) {
         c->sec_timer = timer_read();
+        c->total_sec++;
         if (c->pause == 0) {
             c->elapsed_sec++;
             if (c->turn == 0 && c->w_clock > 0) c->w_clock--;
