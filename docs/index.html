@@ -374,12 +374,12 @@
       }
 
       const VAL = { P:100, N:320, B:330, R:500, Q:900, K:20000 };
-      let board, turn, wWins = 0, bWins = 0, lastMove = null, lastPiece = 'P', lastWhite = true, moveText = 'START', ply = 0, pause = 0;
+      let board, turn, wWins = 0, bWins = 0, lastMove = null, lastPiece = 'P', lastWhite = true, moveText = 'START', ply = 0, pause = 0, startTime = Date.now();
 
       function initBoard() {
         const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
         board = rows.map(r => r.split(''));
-        turn = 'w'; lastMove = null; moveText = 'READY'; ply = 0; pause = 0;
+        turn = 'w'; lastMove = null; moveText = 'READY'; ply = 0; pause = 0; startTime = Date.now();
       }
       const isW = p => p >= 'A' && p <= 'Z';
       const isB = p => p >= 'a' && p <= 'z';
@@ -533,9 +533,12 @@
           vPx(x, 87, x <= wBar);
         }
 
-        // BOTTOM: Turn indicator + White score
+        // BOTTOM: Turn indicator + live MM:SS time played + White score
+        const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
         vText(turn === 'w' ? 'W TURN' : 'B TURN', 4, 96);
-        vText(`PLY ${String(ply).padStart(2,'0')}`, 4, 105);
+        vText(`${mm}:${ss}`, 6, 105);
         for (let x = 0; x < 32; x++) vPx(x, 114, true);
         vText(`W:${String(wWins).padStart(2,'0')}`, 2, 119);
         vText(wAdv > 0 ? `+${wAdv}` : (wAdv < 0 ? `${wAdv}` : ' 0'), 19, 119);
