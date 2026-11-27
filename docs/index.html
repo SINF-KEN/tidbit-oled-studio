@@ -112,6 +112,7 @@
         <div class="status"><span id="dot" class="dot"></span><span id="statusText">Not connected — click Connect TIDBIT (no DFU needed)</span></div>
       </div>
       <div class="row">
+        <button id="syncClockBtn" disabled>Sync &amp; Calibrate Clock (NTP)</button>
         <button id="connectBtn" class="primary">Connect TIDBIT</button>
       </div>
     </header>
@@ -186,7 +187,7 @@
 
   <script>
     const VID = 0x6E61, PID = 0x6064, USAGE_PAGE = 0xFF60, USAGE = 0x61;
-    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_OLED_BRIGHT = 0xF3, CMD_TELEMETRY = 0xF4;
+    const CMD_OLED_CHUNK = 0xF0, CMD_OLED_MODE = 0xF1, CMD_OLED_BRIGHT = 0xF3, CMD_TELEMETRY = 0xF4, CMD_TIME_SYNC = 0xF5;
 
     const canvas = document.getElementById('oled');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -268,6 +269,7 @@
       vizButtons.forEach(b => b.classList.toggle('active', b.id === activeId));
     }
 
+    const syncClockBtn = document.getElementById('syncClockBtn');
     const brightnessInput = document.getElementById('brightness');
     const brightnessNum = document.getElementById('brightnessNum');
     function setConnected(ok, msg) {
@@ -275,6 +277,7 @@
       statusText.textContent = msg;
       sendBtn.disabled = !ok;
       vizReseed.disabled = !ok;
+      syncClockBtn.disabled = !ok;
       brightnessInput.disabled = !ok;
       brightnessNum.disabled = !ok;
     }
@@ -358,8 +361,40 @@
         if (!devices.length) return;
         device = devices[0];
         if (!device.opened) await device.open();
-        device.oninputreport = (e) => {
+        let syncRefHost = null, syncRefMcu = null;
+        syncClockBtn.onclick = async () => {
+          if (!device || !device.opened) return;
+          syncRefHost = null; syncRefMcu = null;
+          statusText.textContent = 'Measuring MCU crystal drift (10s)...';
+          await sendPacket([CMD_TIME_SYNC, 0]);
+          setTimeout(async () => {
+            if (device && device.opened) await sendPacket([CMD_TIME_SYNC, 0]);
+          }, 10000);
+        };
+
+        device.oninputreport = async (e) => {
           const d = new Uint8Array(e.data.buffer);
+          if (d[0] === CMD_TIME_SYNC) {
+            const nowHost = performance.now();
+            const mcuMs = ((d[1] << 24) | (d[2] << 16) | (d[3] << 8) | d[4]) >>> 0;
+            const curD10 = (d[5] << 8) | d[6];
+            if (syncRefHost === null) {
+              syncRefHost = nowHost;
+              syncRefMcu = mcuMs;
+            } else {
+              const dtHost = nowHost - syncRefHost;
+              const dtMcu = (mcuMs - syncRefMcu) >>> 0;
+              if (dtHost >= 2000 && dtMcu > 0) {
+                const ratio = dtMcu / dtHost;
+                const ppm = Math.round((ratio - 1) * 1e6);
+                const newD10 = Math.max(9000, Math.min(11000, Math.round(10000 * ratio)));
+                syncRefHost = null; syncRefMcu = null;
+                await sendPacket([CMD_TIME_SYNC, 1, (newD10 >> 8) & 0xFF, newD10 & 0xFF]);
+                statusText.textContent = `Clock calibrated! Drift: ${ppm > 0 ? '+' : ''}${ppm} ppm · 1s = ${(newD10/10).toFixed(1)} ms`;
+              }
+            }
+            return;
+          }
           if (d[0] !== CMD_TELEMETRY) return;
           const mode = d[1], layout = d[2];
           if (mode === 3) {

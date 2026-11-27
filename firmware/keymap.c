@@ -61,6 +61,7 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
 #define CMD_SOFT_DFU    0xF2
 #define CMD_OLED_BRIGHT 0xF3
 #define CMD_TELEMETRY   0xF4
+#define CMD_TIME_SYNC   0xF5
 
 #ifdef OLED_ENABLE
 
@@ -98,11 +99,14 @@ typedef struct {
     char     move_str[8];
 } chess_state_t;
 
-/* Persistent Chess session totals (outside union so switching modes never corrupts them!) */
+/* Persistent Chess session totals & drift-compensated clock (outside union!) */
 static uint32_t chess_total_sec = 0;
 static uint8_t  chess_w_wins = 0;
 static uint8_t  chess_b_wins = 0;
 static uint8_t  chess_draws = 0;
+/* Compensated 1-second length in 0.1ms units (default 10000 = 1000.0ms) */
+static uint16_t cal_sec_d10 = 10000;
+static uint16_t cal_frac_acc = 0;
 
 typedef struct {
     uint8_t  bricks[6];     /* 6 rows x 8 cols of bricks (1 bit each) */
@@ -548,8 +552,15 @@ static void chess_render(void) {
 
 static void chess_tick(void) {
     chess_state_t *c = &mem.ch;
-    if (timer_elapsed(c->sec_timer) >= 1000) {
-        c->sec_timer = timer_read();
+    /* Drift-compensated accumulator: never drops overshoot during AI search */
+    uint16_t step_ms = cal_sec_d10 / 10;
+    while (timer_elapsed(c->sec_timer) >= step_ms) {
+        c->sec_timer += step_ms;
+        cal_frac_acc += (cal_sec_d10 % 10);
+        if (cal_frac_acc >= 10) {
+            cal_frac_acc -= 10;
+            c->sec_timer += 1;
+        }
         chess_total_sec++;
         if (c->pause == 0) {
             c->elapsed_sec++;
@@ -882,6 +893,26 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
                 data[5] = (uint8_t)(gol_pop >> 8);
                 data[6] = (uint8_t)(gol_pop & 0xFF);
             }
+            raw_hid_send(data, length);
+            return true;
+        }
+        case CMD_TIME_SYNC: {
+            /* If data[1] == 1, apply calibrated 0.1ms/sec period from host */
+            if (data[1] == 1) {
+                uint16_t d10 = ((uint16_t)data[2] << 8) | data[3];
+                if (d10 >= 9000 && d10 <= 11000) {
+                    cal_sec_d10 = d10;
+                    cal_frac_acc = 0;
+                }
+            }
+            /* Reply with MCU 32-bit timer_read32() + current cal_sec_d10 */
+            uint32_t t = timer_read32();
+            data[1] = (uint8_t)(t >> 24);
+            data[2] = (uint8_t)(t >> 16);
+            data[3] = (uint8_t)(t >> 8);
+            data[4] = (uint8_t)(t & 0xFF);
+            data[5] = (uint8_t)(cal_sec_d10 >> 8);
+            data[6] = (uint8_t)(cal_sec_d10 & 0xFF);
             raw_hid_send(data, length);
             return true;
         }
