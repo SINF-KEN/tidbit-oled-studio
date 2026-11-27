@@ -121,7 +121,7 @@
         <button id="sendBtn" class="primary" disabled>Send Frame</button>
         <button id="clearBtn">Clear</button>
         <button id="invertBtn">Invert</button>
-        <label>OLED Brightness <input id="brightness" type="range" min="0" max="255" value="255" disabled /></label>
+        <label>OLED Brightness <input id="brightness" type="range" min="0" max="255" value="255" disabled /> <input id="brightnessNum" type="number" min="0" max="255" value="255" style="width:56px;background:#0f1115;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 6px;font-size:12px;" disabled /></label>
         <label><input type="checkbox" id="liveDraw" checked /> Live stream while drawing</label>
       </div>
     </div>
@@ -180,16 +180,23 @@
     }
 
     const brightnessInput = document.getElementById('brightness');
+    const brightnessNum = document.getElementById('brightnessNum');
     function setConnected(ok, msg) {
       dot.classList.toggle('ok', ok);
       statusText.textContent = msg;
       sendBtn.disabled = !ok;
       vizReseed.disabled = !ok;
       brightnessInput.disabled = !ok;
+      brightnessNum.disabled = !ok;
     }
-    brightnessInput.oninput = async () => {
-      await sendPacket([CMD_OLED_BRIGHT, Number(brightnessInput.value)]);
-    };
+    async function setBrightness(val) {
+      const v = Math.max(0, Math.min(255, Number(val) || 0));
+      brightnessInput.value = v;
+      brightnessNum.value = v;
+      await sendPacket([CMD_OLED_BRIGHT, v]);
+    }
+    brightnessInput.oninput = () => setBrightness(brightnessInput.value);
+    brightnessNum.oninput = () => setBrightness(brightnessNum.value);
 
     async function sendPacket(bytes) {
       if (!device || !device.opened) return;
